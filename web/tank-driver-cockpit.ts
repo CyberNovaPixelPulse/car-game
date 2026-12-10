@@ -68,10 +68,10 @@ interface Pedal {
 const UP = new THREE.Vector3(0, 1, 0);
 const UPPER_ARM = 0.3;
 const FOREARM = 0.29;
-const LEVER_PIVOT = { x: 0.085, y: -1.05, z: -0.64 };
-const LEVER_GRIP = { x: 0.14, y: -0.37, z: -0.42 };
+const LEVER_PIVOT = { x: 0.07, y: -1.05, z: -0.66 };
+const LEVER_GRIP = { x: 0.12, y: -0.43, z: -0.47 };
 const LEVER_PULL = 0.2; // radians back towards the driver at full pull
-const PEDAL_X = 0.25;
+const PEDAL_X = 0.36;
 const PEDAL_REST = 0.72; // pad tilt from vertical, radians
 const PEDAL_TRAVEL = 0.3;
 
@@ -260,12 +260,12 @@ export class DriverCockpit {
   private buildLights() {
     // Cold daylight leaking in through the slit, a little bounce off the
     // white enamel, and the warm panel lamp.
-    this.scene.add(new THREE.HemisphereLight(0x9aa8b6, 0x1d1913, 0.55));
+    this.scene.add(new THREE.HemisphereLight(0xa6b2be, 0x24201a, 0.75));
     const slit = new THREE.DirectionalLight(0xcfdae4, 1.1);
     slit.position.set(-0.1, 0.25, -1);
     slit.target.position.set(0, -0.7, -0.2);
     this.root.add(slit, slit.target);
-    const lamp = new THREE.PointLight(0xffc583, 0.22, 0.9, 2);
+    const lamp = new THREE.PointLight(0xffdcae, 0.07, 0.8, 2);
     lamp.position.set(0, -0.24, -0.47);
     this.root.add(lamp);
   }
@@ -318,25 +318,25 @@ export class DriverCockpit {
     housing.rotateX(Math.PI / 2);
     housing.rotateZ(Math.PI / 2);
     const transmission = this.add(housing, casting);
-    transmission.position.set(0.68, -0.98, -0.6);
+    transmission.position.set(0.82, -0.98, -0.6);
     const skirt = this.add(new THREE.BoxGeometry(0.72, 0.17, 1.3), casting);
-    skirt.position.set(0.68, -1.065, -0.6);
+    skirt.position.set(0.82, -1.065, -0.6);
     // Ribs cast into the housing.
     for (const z of [-0.2, -0.5, -0.8, -1.1]) {
       const rib = this.add(
         new THREE.TorusGeometry(0.365, 0.014, 6, 20, Math.PI),
         casting,
       );
-      rib.position.set(0.68, -0.98, z);
+      rib.position.set(0.82, -0.98, z);
     }
   }
 
   private buildPanel() {
     const plate = this.mat(0x3c4230, 0.62, 0.45);
     const rivet = this.mat(0x5d6249, 0.45, 0.6);
-    const panel = this.add(new THREE.BoxGeometry(0.66, 0.215, 0.018), plate);
+    const panel = this.add(new THREE.BoxGeometry(0.72, 0.215, 0.018), plate);
     panel.position.set(0, -0.355, -0.588);
-    for (const x of [-0.31, 0.31])
+    for (const x of [-0.34, 0.34])
       for (const y of [-0.262, -0.448]) {
         const head = this.add(new THREE.SphereGeometry(0.008, 8, 6), rivet);
         head.position.set(x, y, -0.578);
@@ -347,7 +347,7 @@ export class DriverCockpit {
 
     const y = -0.33;
     const z = -0.575;
-    const radius = 0.062;
+    const radius = 0.068;
     this.speed = this.gauge(
       {
         min: 0,
@@ -359,7 +359,7 @@ export class DriverCockpit {
         sub: "SPEED",
         inner: { max: SPEED_MAX / 1.609, step: 5, unit: "M.P.H." },
       },
-      new THREE.Vector3(-0.19, y, z),
+      new THREE.Vector3(-0.205, y, z),
       radius,
       "時速",
     );
@@ -394,13 +394,13 @@ export class DriverCockpit {
           { from: 25, to: 50, color: "#c98a1c" },
         ],
       },
-      new THREE.Vector3(0.19, y, z),
+      new THREE.Vector3(0.205, y, z),
       radius,
       "生命值",
     );
     // Ignition switch, starter button and the red warning jewel.
     const steel = this.mat(0x8a8c82, 0.35, 0.85);
-    for (const x of [-0.285, -0.255]) {
+    for (const x of [-0.325, -0.3]) {
       const toggle = this.add(
         new THREE.CylinderGeometry(0.004, 0.005, 0.03, 8),
         steel,
@@ -413,7 +413,7 @@ export class DriverCockpit {
       this.mat(0x1c1c1a, 0.5),
     );
     button.rotation.x = Math.PI / 2;
-    button.position.set(0.27, -0.43, -0.574);
+    button.position.set(0.31, -0.43, -0.574);
     this.warning = this.mat(0x7a1610, 0.25, 0, {
       emissive: 0xff2a14,
       emissiveIntensity: 0.05,
@@ -422,7 +422,7 @@ export class DriverCockpit {
       new THREE.SphereGeometry(0.011, 14, 10),
       this.warning,
     );
-    jewel.position.set(0.295, -0.405, -0.575);
+    jewel.position.set(0.325, -0.4, -0.575);
     jewel.scale.z = 0.6;
   }
 
@@ -595,21 +595,24 @@ export class DriverCockpit {
       quadrant.position.set(base.x, base.y - 0.02, base.z);
       const hand = fist(glove, cuff);
       hand.position.y = length - 0.015;
+      hand.scale.setScalar(0.9);
       lever.add(hand);
       const upper = this.add(
-        new THREE.CylinderGeometry(0.055, 0.065, 1, 12),
+        new THREE.CylinderGeometry(0.05, 0.06, 1, 12),
         sleeve,
       );
       const fore = this.add(
-        new THREE.CylinderGeometry(0.043, 0.055, 1, 12),
+        new THREE.CylinderGeometry(0.038, 0.05, 1, 12),
         sleeve,
       );
       this.levers.push({
         pivot,
         pull: 0,
         arm: {
-          shoulder: new THREE.Vector3(side * 0.2, -0.33, 0.12),
-          pole: new THREE.Vector3(side * 0.9, -1, 0.2).normalize(),
+          shoulder: new THREE.Vector3(side * 0.19, -0.33, 0.12),
+          // Elbows hang low and close in, so the forearms drop nearly
+          // straight down and leave the boots in view.
+          pole: new THREE.Vector3(side * 0.35, -1, 0.35).normalize(),
           upper,
           fore,
           hand,
@@ -697,8 +700,8 @@ export class DriverCockpit {
         boot,
         thigh,
         shin,
-        hip: new THREE.Vector3(side * 0.19, -0.82, 0.02),
-        knee: new THREE.Vector3(side * 0.24, -0.6, -0.42),
+        hip: new THREE.Vector3(side * 0.22, -0.82, 0.02),
+        knee: new THREE.Vector3(side * 0.33, -0.6, -0.5),
       });
     }
   }
