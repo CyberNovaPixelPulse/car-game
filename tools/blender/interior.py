@@ -87,7 +87,7 @@ def shell(k, g):
     for z, hx, fr, rr in [r for r in SH.TURRET_RINGS if r[0] < top - 0.004] + [(top, *SH.ring_at(top))]:
         rings.append(C.superellipse(z + DROP, hx - 0.055, fr - 0.085, rr - 0.055, SH.TURRET_N, 96, cy=AXIS_Y + SH.TURRET_CY))
     bm = C.bm_loft(rings, cap_bottom=False, cap_top=True)
-    k.add(g, flip(bm), "cast", 0.0, smooth=60)
+    k.add("walls", flip(bm), "cast", 0.0, smooth=60)
     # turret ring: race, bearing seal and the internal ring gear for the traverse pinion
     k.lathe(g, [(0.84, RING_Z - 0.07), (0.92, RING_Z - 0.07), (0.92, RING_Z + 0.01), (0.86, RING_Z + 0.03), (0.84, RING_Z + 0.03)], 96,
             loc=(0, AXIS_Y, 0), mat="steel", closed=True, smooth=40)
@@ -98,15 +98,15 @@ def shell(k, g):
         x, y, _ = at_axis(0.795, math.degrees(a), 0)
         k.box(g, (0.016, 0.022, 0.05), (x, y, RING_Z - 0.1), rot=(0, 0, a), mat="steel", bevel=0)
     # basket: floor plate, lower guard ring and posts up to the ring; the hull beyond is dark
-    k.cyl(g, 0.86, 0.02, (0, AXIS_Y, -0.01), mat="steel", segs=72, bevel=0.004)
-    k.add(g, flip(C.bm_lathe([(0.86, 0.0), (0.86, 0.42)], 72, (0, AXIS_Y, 0))), "enamel", 0.0)
+    k.cyl("walls", 0.86, 0.02, (0, AXIS_Y, -0.01), mat="steel", segs=72, bevel=0.004)
+    k.add("walls", flip(C.bm_lathe([(0.86, 0.0), (0.86, 0.42)], 72, (0, AXIS_Y, 0))), "enamel", 0.0)
     for i in range(14):
         a = 360 * i / 14 + 6
         x, y, _ = at_axis(0.865, a, 0)
         k.box(g, (0.05, 0.012, RING_Z - 0.55), (x, y, (RING_Z + 0.42) / 2 + 0.03), rot=(0, 0, math.radians(a + 90)), mat="steel", bevel=0.003)
     # hull sides and sponson racks dimly seen through the basket
-    k.add(g, flip(C.bm_lathe([(1.25, -0.2), (1.25, RING_Z - 0.12)], 48, (0, AXIS_Y, 0))), "enamel", 0.0)
-    k.add(g, flip(C.bm_lathe([(1.26, RING_Z - 0.12), (0.93, RING_Z - 0.12)], 48, (0, AXIS_Y, 0))), "enamel", 0.0)  # hull roof round the ring
+    k.add("walls", flip(C.bm_lathe([(1.25, -0.2), (1.25, RING_Z - 0.12)], 48, (0, AXIS_Y, 0))), "enamel", 0.0)
+    k.add("walls", flip(C.bm_lathe([(1.26, RING_Z - 0.12), (0.93, RING_Z - 0.12)], 48, (0, AXIS_Y, 0))), "enamel", 0.0)  # hull roof round the ring
     for deg in range(-60, 61, 12):
         for side in (0, 180):
             x, y, _ = at_axis(1.16, deg + side, 0)
@@ -333,6 +333,8 @@ def build(k):
     # "dirt" spreads mud over every face; inside the turret only the floor gets it (by height)
     st = k.realise("static", "turret_interior", {"dirt": 0.04})
     C.parent_keep(st, root)
+    wl = k.realise("walls", "turret_walls", {"dirt": 0.04})
+    C.parent_keep(wl, root)
     recoiling(k, "recoil")
     rc = k.realise("recoil", "recoil_mesh", {"dirt": 0.02})
     block(k, "block")
@@ -351,7 +353,7 @@ def build(k):
         e = C.empty(f"floor_case_{i}", (x, y, 0.046), root)
         e.rotation_euler = (0, PI / 2, yaw)
     C.empty("lamp", k.empty_at, root)
-    return root, [st, rc, bl]
+    return root, [wl, st, rc, bl]
 
 
 # ---------------------------------------------------------------- preview from the game's camera
@@ -458,6 +460,28 @@ def _brass():
     return m
 
 
+def unwrap_weighted(objs, weights, margin=0.003):
+    """Smart-project everything, scale chosen objects' islands up, then pack together."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for ob in objs:
+        ob.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=margin, scale_to_bounds=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for ob in objs:
+        w = weights.get(ob.name, 1.0)
+        if w != 1.0:
+            for loop in ob.data.uv_layers.active.data:
+                loop.uv = loop.uv * w
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.pack_islands(margin=margin, rotate=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
 def bake_ao(objs, size, base_path):
     """Multiply ambient occlusion into the baked base colour: a closed turret is all corners."""
     import numpy as np
@@ -502,7 +526,9 @@ def main():
     if "--preview" in args:
         preview(root, os.path.abspath(args["--preview"]), args.get("--pose", "standing"), "--ghosts" in args)
         return
-    C.unwrap(meshes)
+    # The walls fill most of the view and the breech is what the loader stares at:
+    # give them a bigger share of the atlas than the many small fittings.
+    unwrap_weighted(meshes, {"turret_walls": 2.3, "recoil_mesh": 1.5, "breech_block_mesh": 1.5})
     work = tempfile.mkdtemp(prefix="tank-interior-")
     files = C.bake_atlas(meshes, tex, work, samples=12)  # colour, roughness and normals settle fast
     bake_ao(meshes, tex, files["base"])
