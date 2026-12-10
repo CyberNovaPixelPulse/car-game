@@ -13,6 +13,7 @@ import { disposeArt } from "./tank-art-materials";
 import { SmokeScene } from "./tank-smoke-scene";
 import { MuzzleFlash } from "./tank-muzzle-flash";
 import { BattleEffects } from "./tank-battle-effects";
+import { ShellFlights } from "./tank-shell-flights";
 import { FIRING_FEEDBACK } from "./tank-settings";
 import { battleProjection, battleView } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
@@ -55,8 +56,7 @@ export class TankScene {
   private observer?: ResizeObserver;
   private targetMeshes = new Map<number, THREE.Group>();
   private enemyModels = new Map<number, VehicleModel>();
-  private enemyProjectiles = new Map<number, THREE.Mesh>();
-  private projectileMeshes = new Map<number, THREE.Mesh>();
+  private shells!: ShellFlights;
   private mgTracers = new Map<number, THREE.Line>();
   private lensSize = new THREE.Vector2();
   /** Instruments, levers and pedals under the driver's slit. */
@@ -77,6 +77,7 @@ export class TankScene {
   private build() {
     this.cannonFlash = new MuzzleFlash(this.scene, 0.6);
     this.effects = new BattleEffects(this.scene, this.quality);
+    this.shells = new ShellFlights(this.scene, this.assets.manager);
     this.mgFlash = new MuzzleFlash(this.scene, 0.22);
     const software = noteRenderer(this.renderer);
     this.player = new VehicleModel("sherman", this.assets.manager);
@@ -324,23 +325,7 @@ export class TankScene {
           FIRING_FEEDBACK.cannon,
         );
     }
-    for (const [id, mesh] of this.enemyProjectiles)
-      if (!state.battle.projectiles.some((p) => p.id === id)) {
-        this.removeEffect(mesh);
-        this.enemyProjectiles.delete(id);
-      }
-    for (const p of state.battle.projectiles) {
-      let mesh = this.enemyProjectiles.get(p.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(
-          new THREE.SphereGeometry(0.18, 8, 6),
-          new THREE.MeshBasicMaterial({ color: 0xff9e48 }),
-        );
-        this.scene.add(mesh);
-        this.enemyProjectiles.set(p.id, mesh);
-      }
-      mesh.position.set(p.x, p.y, p.z);
-    }
+    this.shells.update(state);
     this.cannonFlash.present(
       this.player.muzzle,
       state.weapon.flashUntil,
@@ -419,30 +404,7 @@ export class TankScene {
       this.scene.add(line);
       this.mgTracers.set(t.id, line);
     }
-    for (const [id, mesh] of this.projectileMeshes) {
-      if (!state.weapon.projectiles.some((p) => p.id === id)) {
-        this.removeEffect(mesh);
-        this.projectileMeshes.delete(id);
-      }
-    }
-    for (const p of state.weapon.projectiles) {
-      let mesh = this.projectileMeshes.get(p.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(
-          new THREE.SphereGeometry(0.12, 8, 6),
-          new THREE.MeshBasicMaterial({ color: 0xffda87 }),
-        );
-        this.scene.add(mesh);
-        this.projectileMeshes.set(p.id, mesh);
-      }
-      mesh.position.set(p.x, p.y, p.z);
-    }
-    // Impacts are drawn by BattleEffects (fireball, dirt, sparks, smoke).
-  }
-  private removeEffect(mesh: THREE.Mesh) {
-    this.scene.remove(mesh);
-    mesh.geometry.dispose();
-    (mesh.material as THREE.Material).dispose();
+    // Shells in flight are ShellFlights; impacts are BattleEffects.
   }
   dispose() {
     if (this.disposed) return;
@@ -452,6 +414,7 @@ export class TankScene {
     this.sky?.dispose();
     this.cannonFlash?.dispose();
     this.effects?.dispose();
+    this.shells?.dispose();
     this.mgFlash?.dispose();
     this.cockpit?.dispose();
     for (const flash of this.enemyFlashes.values()) flash.dispose();
