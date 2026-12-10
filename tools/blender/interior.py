@@ -467,7 +467,7 @@ def bake_ao(objs, size, base_path):
     import numpy as np
 
     scene = bpy.context.scene
-    scene.cycles.samples = 64
+    scene.cycles.samples = 28
     img = bpy.data.images.new("bake_ao", size, size, alpha=False)
     img.colorspace_settings.name = "Non-Color"
     C._bake(objs, "AO", img)
@@ -502,7 +502,7 @@ def main():
         return
     C.unwrap(meshes)
     work = tempfile.mkdtemp(prefix="tank-interior-")
-    files = C.bake_atlas(meshes, tex, work)
+    files = C.bake_atlas(meshes, tex, work, samples=12)  # colour, roughness and normals settle fast
     bake_ao(meshes, tex, files["base"])
     final = C.export_material("interior_finish", files)
     for ob in meshes:

@@ -47,6 +47,14 @@ Bake inputs are not shipped; they are only Blender inputs. All are [Poly Haven](
 
 The SHA-256 of each file is in `manifest.tsv`. Only the photographs' luminance and the rust tones reach the bake; paint colours are our own.
 
+## Ammunition, turret interior and effects
+
+`ammo/shells.glb` comes from `tools/blender/ammo.py` (`python3 tools/blender/ammo.py`): the 75 mm M61 APC-T, M48 HE and M64 WP rounds in the M18 (75 x 350R) brass case, the spent case, and the flying projectiles including the German 7.5 cm and 8.8 cm Pzgr.39, modelled at their real sizes with plain PBR materials (axis along -Z, nose first). `web/tank-ammo-art.ts` loads it once for every scene.
+
+`interior/sherman_turret.glb` comes from `tools/blender/interior.py`: the loader's station inside the M4A4 turret at true scale, mirrored so the loader stays on the right of the gun, baked to a 2K atlas with ambient occlusion multiplied into the base colour. Nodes `recoil`, `breech_block`, `rack_slot_N`, `rack_take`, `floor_case_N` and `lamp` drive `web/tank-interior-scene.ts`; `--preview out.png --ghosts 1` renders the game's camera view with the loader's round path drawn in.
+
+`fx/glow.png` and `fx/smoke.png` come from `tools/fx/make_fx_textures.py` (numpy, no inputs): a 64-frame fireball flipbook, flame-petal flashes, glow, shock ring and spark streak (additive RGB), ray-marched lit smoke puffs and earth clods (straight alpha). Their cell layout is mirrored in `SPRITES` in `web/tank-battle-effects.ts`.
+
 ## Map
 
 `map/normandy.glb`, `map/foliage.glb` and `map/splat_{a,b}.png` are generated, not hand-edited. `npm run art:map` runs `tools/blender/build_map.sh`, which:
