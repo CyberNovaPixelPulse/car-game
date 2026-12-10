@@ -828,13 +828,6 @@ legend {
   top: var(--hud-inset);
   width: var(--hud-width);
 }
-.battle-overview .crew-health {
-  font-size: 16px;
-}
-.battle-overview .crew-health strong {
-  font-size: 20px;
-  font-weight: 900;
-}
 .battle-overview [data-testid="wave-status"] {
   margin-top: 4px;
 }
@@ -1224,12 +1217,6 @@ legend {
   .battle-station h2 {
     font-size: 16px;
   }
-  .battle-overview .crew-health {
-    font-size: 13px;
-  }
-  .battle-overview .crew-health strong {
-    font-size: 16px;
-  }
   .battle-alerts {
     top: 270px;
     left: 8px;
@@ -1252,9 +1239,6 @@ legend {
 }
 .battle-station[data-role="driver"] .battle-overview h2 {
   margin-bottom: 4px;
-}
-.battle-station[data-role="driver"] .crew-health strong {
-  line-height: 1;
 }
 .battle-station[data-role="driver"] .driver-instruments {
   margin: 4px 0;

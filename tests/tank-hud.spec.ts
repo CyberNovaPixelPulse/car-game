@@ -7,9 +7,7 @@ const evidence =
 async function fullBattle(page: Page, view: string) {
   const scene = page.getByRole("img", { name: view, exact: true });
   if (view === "主炮戰場視野")
-    await expect(
-      page.getByText("按住方向鍵左右轉砲", { exact: false }),
-    ).toBeVisible();
+    await expect(page.getByText("按住 A／D", { exact: false })).toBeVisible();
   await expect(scene).toBeInViewport({ ratio: 1 });
   // The visible render surface itself reaches every page edge; armour is real 3D.
   const size = page.viewportSize()!;
@@ -19,10 +17,12 @@ async function fullBattle(page: Page, view: string) {
       return box && [box.x, box.y, box.width, box.height];
     })
     .toEqual([0, 0, size.width, size.height]);
+  // Shared HP is no longer shown in the corner (the driver reads it on his
+  // panel gauge); the driver's speed lives on the same panel.
+  await expect(page.locator(".crew-health")).toHaveClass(/visually-hidden/);
   for (const element of [
     page.getByRole("heading", { name: /工作站$/ }),
-    page.getByTestId("tank-health"),
-    page.getByTestId("tank-speed"),
+    ...(view === "駕駛裝甲觀察窗" ? [] : [page.getByTestId("tank-speed")]),
     page.getByTestId("hull-heading"),
     page.getByTestId("wave-status"),
     page.getByRole("button", { name: "離開房間", exact: true }),

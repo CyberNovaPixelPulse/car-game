@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { DRIVER_VIEW } from "./tank-driver-view";
-import { weather } from "./tank-weathering";
 
 /**
  * The driver's direct-vision block, styled after period footage: a dark
@@ -91,116 +90,12 @@ export function buildDriverArmour(camera: THREE.PerspectiveCamera) {
     armour.add(ghost);
   }
 
-  armour.add(buildFenders());
-
   const workLight = new THREE.PointLight(0x9fb2c8, 0.25, 2, 2);
   workLight.position.set(-0.18, 0.3, -0.1);
   armour.add(workLight);
   // The render camera looks down at the controls; the vision block stays level.
   armour.rotation.x = DRIVER_VIEW.cameraPitch;
   camera.add(armour);
-}
-
-/**
- * Front track guards with their headlight brush guards, seen low in the
- * slit. Their outer edges are exactly the tank's outer edges (the eye sits
- * left of the centreline, like the real driver's seat), and they reach far
- * enough ahead that both edges show in full: the gap between them is the
- * width the tank needs.
- */
-function buildFenders() {
-  const { halfWidth, nose } = DRIVER_VIEW.hull;
-  const eye = DRIVER_VIEW.eye.height;
-  // Hull edges measured from the eye, not the centreline.
-  const left = -halfWidth - DRIVER_VIEW.eye.right;
-  const right = halfWidth - DRIVER_VIEW.eye.right;
-  const reach = 1.45; // how far the guards stand out past the glacis
-  const group = new THREE.Group();
-  const paint = weather(
-    new THREE.MeshStandardMaterial({
-      color: 0x4b5437,
-      roughness: 0.82,
-      metalness: 0.25,
-    }),
-    0.37,
-  );
-  const edge = new THREE.MeshStandardMaterial({
-    color: 0x9a9d8c,
-    roughness: 0.4,
-    metalness: 0.85,
-  });
-  const lens = new THREE.MeshStandardMaterial({
-    color: 0xd8d2b8,
-    roughness: 0.2,
-    metalness: 0.1,
-    emissive: 0x2a2618,
-  });
-  const bevel = 0.015;
-  const top = 1.45 - eye;
-  const drop = 0.2;
-  const tip = nose + reach;
-  // Side profile (distance ahead, height relative to the eye), extruded across the guard.
-  const profile = new THREE.Shape();
-  profile.moveTo(nose - 0.2, -eye + 0.6);
-  profile.lineTo(nose - 0.2, top);
-  profile.lineTo(tip - 0.15, top - drop);
-  profile.lineTo(tip, top - drop - 0.17);
-  profile.lineTo(tip - 0.08, -eye + 0.6);
-  profile.closePath();
-  const slope = Math.atan2(drop, reach + 0.05);
-  for (const [from, to, outer] of [
-    [left, left + 0.42, left],
-    [right - 0.42, right, right],
-  ]) {
-    const width = to - from;
-    // The bevel grows the solid outward; keep its outer face on the hull edge.
-    const geometry = new THREE.ExtrudeGeometry(profile, {
-      depth: width - bevel * 2,
-      bevelEnabled: true,
-      bevelSize: bevel,
-      bevelThickness: bevel,
-      bevelSegments: 2,
-    });
-    geometry.rotateY(Math.PI / 2);
-    const guard = new THREE.Mesh(geometry, paint);
-    guard.position.x = from + bevel;
-    guard.castShadow = guard.receiveShadow = true;
-    group.add(guard);
-    // Bright worn lip on the outer top edge: the line that marks the tank's width.
-    const lipLength = reach + 0.05;
-    const lip = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, 0.03, lipLength),
-      edge,
-    );
-    lip.position.set(
-      outer - Math.sign(outer - (from + width / 2)) * 0.02,
-      top - drop / 2 + 0.012,
-      -(nose - 0.2 + lipLength / 2 + 0.1),
-    );
-    lip.rotation.x = slope;
-    group.add(lip);
-    // Headlight in its brush guard near the tip.
-    const x = from + width / 2;
-    const lampAt = tip - 0.55;
-    const lampTop = top - drop * ((lampAt - nose + 0.2) / (reach + 0.05));
-    const lamp = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.1, 0.12, 16),
-      paint,
-    );
-    lamp.rotation.x = Math.PI / 2;
-    lamp.position.set(x, lampTop + 0.08, -lampAt);
-    group.add(lamp);
-    const glass = new THREE.Mesh(new THREE.CircleGeometry(0.075, 16), lens);
-    glass.position.set(x, lampTop + 0.08, -(lampAt + 0.065));
-    group.add(glass);
-    const hoop = new THREE.Mesh(
-      new THREE.TorusGeometry(0.15, 0.014, 6, 14, Math.PI),
-      edge,
-    );
-    hoop.position.set(x, lampTop, -(lampAt + 0.09));
-    group.add(hoop);
-  }
-  return group;
 }
 
 function glassTexture(aspect: number) {
@@ -212,8 +107,8 @@ function glassTexture(aspect: number) {
   const c = canvas.getContext("2d")!;
   let seed = 7;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  // Cold grey haze over the whole pane.
-  c.fillStyle = "rgba(196, 206, 214, 0.06)";
+  // A faint cold haze; the middle of the pane is wiped clean.
+  c.fillStyle = "rgba(196, 206, 214, 0.03)";
   c.fillRect(0, 0, w, h);
   // Edges darken into the frame.
   const fade = (x0: number, y0: number, x1: number, y1: number) => {
@@ -227,37 +122,53 @@ function glassTexture(aspect: number) {
   fade(0, h, 0, h * 0.86);
   fade(0, 0, w * 0.035, 0);
   fade(w, 0, w * 0.965, 0);
-  // Grime: dark specks and a few clusters, heavier near the edges.
-  for (let i = 0; i < 520; i++) {
-    const px = rand() * w;
-    const edge = rand() < 0.5 ? rand() * 0.2 : rand();
-    const py = (rand() < 0.5 ? edge : 1 - edge) * h;
+  // Distance in from the nearer left or right end, as a fraction of the width.
+  const fromEnd = (spread: number) => Math.pow(rand(), 1.7) * spread;
+  const atEnd = (spread: number) => {
+    const d = fromEnd(spread) * w;
+    return rand() < 0.5 ? d : w - d;
+  };
+  // Grime the wiper never reaches: heavy at both ends of the slit.
+  for (let i = 0; i < 380; i++) {
+    const px = atEnd(0.15);
+    const py = rand() * h;
     const r = 0.6 + rand() * rand() * 3.2;
     c.fillStyle = `rgba(18, 18, 20, ${0.35 + rand() * 0.5})`;
     c.beginPath();
     c.arc(px, py, r, 0, Math.PI * 2);
     c.fill();
   }
-  // Smudges and water marks.
-  for (let i = 0; i < 18; i++) {
-    const px = rand() * w,
+  // A thin rim of dirt where the glass meets the frame above and below.
+  for (let i = 0; i < 90; i++) {
+    const px = rand() * w;
+    const edge = Math.pow(rand(), 2) * 0.09;
+    const py = (rand() < 0.5 ? edge : 1 - edge) * h;
+    const r = 0.5 + rand() * 1.4;
+    c.fillStyle = `rgba(18, 18, 20, ${0.25 + rand() * 0.35})`;
+    c.beginPath();
+    c.arc(px, py, r, 0, Math.PI * 2);
+    c.fill();
+  }
+  // Smudges and water marks, only out at the ends.
+  for (let i = 0; i < 7; i++) {
+    const px = atEnd(0.1),
       py = rand() * h,
-      r = 20 + rand() * 70;
+      r = 20 + rand() * 50;
     const g = c.createRadialGradient(px, py, 0, px, py, r);
     g.addColorStop(0, `rgba(230, 236, 240, ${0.05 + rand() * 0.07})`);
     g.addColorStop(1, "rgba(230, 236, 240, 0)");
     c.fillStyle = g;
     c.fillRect(px - r, py - r, r * 2, r * 2);
   }
-  // Fine scratches.
+  // A few fine scratches near the ends.
   c.strokeStyle = "rgba(255, 255, 255, 0.09)";
   c.lineWidth = 1;
-  for (let i = 0; i < 14; i++) {
-    const px = rand() * w,
+  for (let i = 0; i < 4; i++) {
+    const px = atEnd(0.12),
       py = rand() * h;
     c.beginPath();
     c.moveTo(px, py);
-    c.lineTo(px + (rand() - 0.5) * 120, py + (rand() - 0.5) * 30);
+    c.lineTo(px + (rand() - 0.5) * 80, py + (rand() - 0.5) * 20);
     c.stroke();
   }
   // Chrome rim: thin bright top and bottom lines, rounded end caps.

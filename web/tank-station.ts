@@ -51,7 +51,7 @@ function stationMarkup(
   return `<section class="workstation battle-station" data-role="${role}" aria-label="${ROLE_LABELS[role]}戰鬥">
     <div class="battle-overview hud-panel">
       <h2>${ROLE_LABELS[role]}工作站</h2>
-      <p class="crew-health">共用坦克血量 <strong data-testid="tank-health">${TANK_RULES.maxHp}/${TANK_RULES.maxHp}</strong></p>
+      <p class="crew-health visually-hidden">共用坦克血量 <strong data-testid="tank-health">${TANK_RULES.maxHp}/${TANK_RULES.maxHp}</strong></p>
       <p data-testid="wave-status"></p>
       <div class="driver-instruments">
         ${role === "driver" ? '<p class="visually-hidden" role="group" aria-label="駕駛時速表">時速 <strong data-testid="tank-speed">0.0</strong> km/h</p>' : '<p class="speed-readout">速度 <strong data-testid="tank-speed">0.0</strong> m/s</p>'}
@@ -85,7 +85,7 @@ function stationMarkup(
       role === "gunner"
         ? `
       <div class="battle-viewport"><span class="sight" aria-hidden="true"></span></div>
-      <div class="battle-work hud-panel">${weaponStatus}<p>水平轉速 <strong data-testid="turret-yaw-rate">0.0°/s</strong> · 俯仰轉速 <strong data-testid="turret-pitch-rate">0.0°/s</strong></p><p class="note gunner-controls">按住方向鍵左右轉砲、上下俯仰；約半秒加速與停止，反向先煞停再反轉。</p><p class="note">主炮就緒後，按空白鍵開火。</p></div>
+      <div class="battle-work hud-panel">${weaponStatus}<p>水平轉速 <strong data-testid="turret-yaw-rate">0.0°/s</strong> · 俯仰轉速 <strong data-testid="turret-pitch-rate">0.0°/s</strong></p><p class="note gunner-controls">按住 A／D（或方向鍵左右轉砲）擺動砲塔，方向鍵上下俯仰；約半秒加速與停止，反向先煞停再反轉。</p><p class="note">主炮就緒後，按空白鍵開火。</p></div>
     `
         : role === "driver"
           ? `

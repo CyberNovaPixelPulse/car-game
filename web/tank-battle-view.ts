@@ -38,6 +38,16 @@ export function driverOpeningOnScreen(aspect: number) {
   };
 }
 
+/** The gunner's camera rides on the gun like a sight: it sits over the barrel
+ * and turns with the elevation about the trunnions (the model's `elevation`
+ * pivot), so the barrel holds still in view instead of sliding up the screen.
+ * Metres from the tank centre along the turret's heading. */
+export const GUNNER_CAMERA = {
+  trunnion: { forward: 0.3, height: 2.38 },
+  // From the trunnions, along the bore and square to it, at zero elevation.
+  offset: { forward: 1.6, up: 0.47 },
+} as const;
+
 export function battleView(
   tank: { x: number; z: number; yaw: number },
   aim: { yaw: number; pitch: number },
@@ -45,11 +55,16 @@ export function battleView(
 ) {
   if (view === "driver") return driverView(tank);
   const yaw = tank.yaw + aim.yaw;
-  const offset = view === "gunner" ? 1.9 : 0;
+  if (view === "machine-gun")
+    return { x: tank.x, y: 3.1, z: tank.z, yaw, pitch: aim.pitch };
+  const { trunnion, offset } = GUNNER_CAMERA;
+  const cos = Math.cos(aim.pitch),
+    sin = Math.sin(aim.pitch);
+  const forward = trunnion.forward + offset.forward * cos - offset.up * sin;
   return {
-    x: tank.x + Math.sin(yaw) * offset,
-    y: view === "gunner" ? 2.85 : 3.1,
-    z: tank.z - Math.cos(yaw) * offset,
+    x: tank.x + Math.sin(yaw) * forward,
+    y: trunnion.height + offset.forward * sin + offset.up * cos,
+    z: tank.z - Math.cos(yaw) * forward,
     yaw,
     pitch: aim.pitch,
   };

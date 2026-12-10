@@ -479,6 +479,9 @@ const driveKeys: Record<string, number> = {
   d: DRIVE.right,
 };
 const aimKeys: Record<string, number> = {
+  // A/D swing the turret; the arrow keys still work for both axes.
+  KeyA: AIM.left,
+  KeyD: AIM.right,
   ArrowLeft: AIM.left,
   ArrowRight: AIM.right,
   ArrowUp: AIM.up,
