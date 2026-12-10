@@ -76,7 +76,11 @@ export class TankScene {
   }
   private build() {
     this.cannonFlash = new MuzzleFlash(this.scene, 0.6);
-    this.effects = new BattleEffects(this.scene, this.quality);
+    this.effects = new BattleEffects(
+      this.scene,
+      this.quality,
+      this.assets.manager,
+    );
     this.shells = new ShellFlights(this.scene, this.assets.manager);
     this.mgFlash = new MuzzleFlash(this.scene, 0.22);
     const software = noteRenderer(this.renderer);

@@ -20,6 +20,8 @@ interface Arm {
 
 export class LoaderHands {
   readonly group = new THREE.Group();
+  /** Where the round he takes stands in the ready rack (its origin, nose up). */
+  readonly rack = new THREE.Vector3(0.64, 0.75, -0.04);
   private arms: Arm[];
   private materials: THREE.Material[] = [];
   private a = new THREE.Vector3();
@@ -153,9 +155,13 @@ export class LoaderHands {
     const align = ease(clamp((p - 0.3) / 0.15, 0, 1));
     const push = ease(clamp((p - 0.45) / 0.45, 0, 1));
     const ram = ease(clamp((p - 0.9) / 0.1, 0, 1));
-    const rack = this.a.set(1.5, 1.0, 0.25);
-    const top = this.b.set(1.05, 1.82, 0.95);
-    const cradle = this.c.set(0.28, 1.56, 0.98);
+    // Points in the turret (tools/blender/interior.py): up out of the rack by
+    // the loader's wall, low across his front, then onto the gun axis just
+    // behind the open breech (its face is at z = -0.2). The preview there
+    // draws this same curve.
+    const rack = this.a.copy(this.rack);
+    const top = this.b.set(0.42, 1.18, 0.12);
+    const cradle = this.c.set(0.15, 1.36, 0.2);
     // Quadratic Bezier from the rack, over the top, to the cradle.
     const u = lift;
     round.position
@@ -169,7 +175,7 @@ export class LoaderHands {
       0.3 * Math.sin(lift * Math.PI),
     );
     if (p > 0.3) {
-      round.position.lerp(this.a.set(0, 1.47, 0.95), align);
+      round.position.lerp(this.a.set(0, 1.47, 0.25), align);
       round.position.z = THREE.MathUtils.lerp(round.position.z, -0.25, push);
       round.position.z -= 0.25 * ram;
     }
@@ -189,8 +195,8 @@ export class LoaderHands {
 
     const axis = this.b.set(0, 0, -1).transformDirection(round.matrixWorld);
     // Left hand cradles the case from below; it lets go for the final ram.
-    const leftGrip = round.localToWorld(new THREE.Vector3(-0.03, -0.12, 0.02));
-    const leftRest = new THREE.Vector3(0.75, 1.25, 1.0);
+    const leftGrip = round.localToWorld(new THREE.Vector3(-0.02, -0.06, 0.04));
+    const leftRest = new THREE.Vector3(0.3, 1.15, 0.35);
     const left = leftGrip.lerp(leftRest, ram);
     this.reach(
       this.arms[0],
