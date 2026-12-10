@@ -92,7 +92,9 @@ export class TankInteriorScene {
     this.scene.environmentIntensity = 0.32;
     this.scene.add(new THREE.HemisphereLight(0xf1eedf, 0x2e2a22, 0.55));
     // The dome lamp over the loader's side, a cool fill from the far side.
-    const lamp = new THREE.SpotLight(0xffd9a0, 9, 6, Math.PI / 2.4, 0.75, 2);
+    // The lamp hangs under a metre from everything the loader handles, so it is a
+    // modest bulb: about as bright on the breech as the old far-off spotlight.
+    const lamp = new THREE.SpotLight(0xffd9a0, 4.5, 6, Math.PI / 2.4, 0.75, 2);
     lamp.castShadow = true;
     lamp.shadow.mapSize.set(1024, 1024);
     lamp.shadow.bias = -0.0015;
@@ -100,7 +102,7 @@ export class TankInteriorScene {
     lamp.position.set(0.4, 1.8, 0.28);
     lamp.target.position.set(0.0, 1.1, -0.45);
     this.scene.add(lamp, lamp.target);
-    const fill = new THREE.PointLight(0xbfd0cc, 2.2, 4, 2);
+    const fill = new THREE.PointLight(0xbfd0cc, 1.5, 4, 2);
     fill.position.set(-0.4, 1.55, 0.25);
     this.scene.add(fill);
     const bulb = new THREE.Mesh(

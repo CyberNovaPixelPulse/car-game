@@ -93,17 +93,12 @@ def shell(k, g):
             loc=(0, AXIS_Y, 0), mat="steel", closed=True, smooth=40)
     k.lathe(g, [(0.80, RING_Z - 0.13), (0.845, RING_Z - 0.13), (0.845, RING_Z - 0.07), (0.80, RING_Z - 0.07)], 96,
             loc=(0, AXIS_Y, 0), mat="dark", closed=True, smooth=40)
-    for i in range(120):
-        a = 2 * PI * i / 120
+    for i in range(72):
+        a = 2 * PI * i / 72
         x, y, _ = at_axis(0.795, math.degrees(a), 0)
-        k.box(g, (0.012, 0.016, 0.05), (x, y, RING_Z - 0.1), rot=(0, 0, a), mat="steel", bevel=0)
+        k.box(g, (0.016, 0.022, 0.05), (x, y, RING_Z - 0.1), rot=(0, 0, a), mat="steel", bevel=0)
     # basket: floor plate, lower guard ring and posts up to the ring; the hull beyond is dark
     k.cyl(g, 0.86, 0.02, (0, AXIS_Y, -0.01), mat="steel", segs=72, bevel=0.004)
-    for i in range(36):  # tread plate bars
-        a = 2 * PI * i / 36
-        for r in (0.25, 0.45, 0.65):
-            x, y, _ = at_axis(r, math.degrees(a) + (r * 40), 0)
-            k.box(g, (0.05, 0.012, 0.004), (x, y, 0.002), rot=(0, 0, a + 0.8), mat="steel", bevel=0)
     k.add(g, flip(C.bm_lathe([(0.86, 0.0), (0.86, 0.42)], 72, (0, AXIS_Y, 0))), "enamel", 0.0)
     for i in range(14):
         a = 360 * i / 14 + 6
@@ -335,12 +330,13 @@ def build(k):
     wall_fittings(k, "static")
     mount(k, "static")
     rack(k, "static")
-    st = k.realise("static", "turret_interior", {"dirt": 0.6})
+    # "dirt" spreads mud over every face; inside the turret only the floor gets it (by height)
+    st = k.realise("static", "turret_interior", {"dirt": 0.04})
     C.parent_keep(st, root)
     recoiling(k, "recoil")
-    rc = k.realise("recoil", "recoil_mesh", {"dirt": 0.25})
+    rc = k.realise("recoil", "recoil_mesh", {"dirt": 0.02})
     block(k, "block")
-    bl = k.realise("block", "breech_block_mesh", {"dirt": 0.2})
+    bl = k.realise("block", "breech_block_mesh", {"dirt": 0.02})
     recoil = C.empty("recoil", parent=root)
     C.parent_keep(rc, recoil)
     breech = C.empty("breech_block", parent=recoil)
@@ -468,6 +464,11 @@ def bake_ao(objs, size, base_path):
 
     scene = bpy.context.scene
     scene.cycles.samples = 28
+    # Occlusion only from things within a hand's breadth: the whole turret is
+    # closed, so the default 10 m reach would black out every surface.
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("bake_world")
+    scene.world.light_settings.distance = 0.3
     img = bpy.data.images.new("bake_ao", size, size, alpha=False)
     img.colorspace_settings.name = "Non-Color"
     C._bake(objs, "AO", img)
@@ -478,7 +479,8 @@ def bake_ao(objs, size, base_path):
     px = np.empty(size * size * 4, dtype=np.float32)
     base.pixels.foreach_get(px)
     px = px.reshape(size, size, 4)
-    shade = 0.3 + 0.7 * np.clip(ao, 0, 1) ** 1.2
+    print("[tank-art] ao mean %.3f, base mean %.3f" % (float(ao.mean()), float(px[..., :3].mean())))
+    shade = 0.42 + 0.58 * np.clip(ao, 0, 1)
     px[..., :3] *= shade[..., None]
     base.pixels.foreach_set(px.ravel())
     base.filepath_raw = base_path
