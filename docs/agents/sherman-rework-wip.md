@@ -13,6 +13,22 @@
   - `web/tank-battle-view.ts` 的 `GUNNER_CAMERA` 已改成新模型的耳軸 `trunnion {forward 0.78, height 2.24}`、`offset {forward 0.35, up 0.46}`。**舊 GLB 還在線上，所以這個分支在新 GLB 烘焙好之前不能合進 dev**（否則砲手視角和舊砲管對不上）。
 - `public/art/vehicles/*.glb` 還是舊的。Sherman 全烘焙約 37.5 分鐘（2 CPU），曾被我中止，因為使用者看了對比圖後要求大改。
 
+## 進度（2026-12-11 00:30 更新）
+
+- 謝爾曼大改已完成並推到本分支（`fe1f98b`）：車頂降到 1.86 m、炮塔加高變圓、誘導輪抬高（履帶梯形，84 節）、.50 機槍防空姿態、車首機槍在副駕駛罩下。對比圖已給使用者看（`/home/claude/review/sherman_rework_compare.jpg`），使用者尚未回覆意見。
+- 烘焙：四號完成（`/home/claude/build/panzer.glb`，101 節、10.5 萬面，節點約定沒變，砲口後移 0.6 m）；虎式烘焙中；謝爾曼排在虎式後面自動開始（輸出 `/home/claude/build/sherman.glb`，log `sherman_new.log`）。三個都好之後複製到 `public/art/vehicles/`，跑 `npx tsc --noEmit`、`npm test`、`npm run build`，合併進 dev 推送。
+- 使用者 00:09 新要求（品質優先、可大改、時間不是問題）：用量不夠就保留進度，3:25 自動繼續（已排程）；夠用就接著做下面的待辦。
+
+## 待辦（依序）
+
+1. 收尾三台坦克 GLB → 合併 dev。
+2. **砲彈建模**：在 Blender 做 `tools/blender/ammo.py` → `public/art/ammo/shells.glb`：75 mm M61 APC-T（黑色、白字、銅彈帶、底部曳光）、M48 HE（橄欖綠黃字、M48A2 引信）、M64/M89 煙霧彈（灰色）、M18 黃銅藥筒（完整與空殼）、德軍 7.5 cm／8.8 cm Pzgr.39 彈頭。真實尺寸：藥筒 350 mm，M61 全長約 670 mm，M48 約 740 mm。遊戲端：新的砲彈模型模組＋飛行中砲彈（沿速度方向擺正、底部曳光、動態拉長光痕），取代 `tank-scene.ts` 裡的黃色／橘色小球；裝填手畫面的彈架、手上的砲彈（依選的彈種）和退出的空藥筒都換成同一套模型。
+3. **坦克內部**（裝填手畫面 `web/tank-interior-scene.ts`）：在 Blender 做 `tools/blender/interior.py` → `public/art/interior/sherman_turret.glb`，用 Blender 依遊戲鏡頭位置出預覽圖檢查。寫實細節：75 mm M3 砲尾（立式滑動閂、開閂柄、擊發機構）、M34A1 搖架與駐退筒、護欄／退殼擋板、同軸機槍、鑄造炮塔內壁（二戰美軍白色琺瑯內裝＋磨損髒污）、座圈與吊籃地板、待發彈架、英軍 No.19 無線電、潛望鏡、艙蓋、燈、管線、滅火器。保留原本砲尾、彈架、鏡頭座標，讓裝填手雙手動畫繼續對得上；`recoil`、`block` 用具名節點接動畫。
+4. **開火與爆炸特效**（`web/tank-battle-effects.ts`）：參考戰車世界。用 numpy 光線步進產生序列圖（火球、濃煙、塵土、砲口焰花瓣）→ `public/art/fx/*.png`；粒子系統加序列圖、軟粒子（貼地淡出）、沿速度拉長的火花；開火：強光核心、花瓣狀砲口焰、往外擴的煙環、地面揚塵、殘留白煙；爆炸：火球、黑煙柱、碎片、塵土裙、震波、焦痕；穿甲命中與跳彈火花。
+5. 其他能提升品質的地方。
+
+每完成一段就 commit 推送到本分支並更新這一段。
+
 ## 使用者對 Sherman 對比圖的回饋（要修）
 
 1. 砲塔頂的 .50 機槍位置怪（目前水平架在高柱上）。改成：指揮塔艙口後方的插座/支架，槍口朝上（防空姿態，官方 M4A4 早期照片就是這樣），或乾脆收起；英軍 Sherman V 常常不裝。
