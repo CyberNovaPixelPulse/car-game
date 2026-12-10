@@ -2,14 +2,6 @@
 
 > 交接筆記。原本在 `wip/sherman-rework` 分支做，2026-12-11 合併進 `dev`。下面保留做法與參考數據，之後要再改模型時用得到。
 
-## 合併前還差的步驟（2026-12-11 03:10）
-
-1. `public/art/interior/sherman_turret.glb` 正在重新烘焙（牆面與砲尾分到較大的貼圖面積），log 在 `/home/claude/build/interior.log`，完成時會印出 `'bytes'`。如果中斷或檔案不在，重跑 `python3 tools/blender/interior.py`（約 30–45 分鐘）。
-2. 檢查節點：`recoil`、`breech_block`、`rack_slot_0..5`、`rack_take`、`floor_case_0..2`、`lamp`、`turret_walls`、`turret_interior`。
-3. `git add public/art/interior/sherman_turret.glb`，`npx tsc --noEmit`、`npm test`、`npm run build`（build 已在 03:00 通過）。
-4. `git checkout dev && git merge --ff-only wip/sherman-rework && git push origin dev`（dev 還停在 `740263d`，可以快轉）。
-5. 告訴使用者：可以關掉舊的伺服器視窗、重新點 `啟動dev版遊戲.bat` 測試；GLB 可用 Blender 的 File → Import → glTF 2.0 打開。
-
 ## 完成的內容
 
 - 謝爾曼 M4A4 重做比例（`tools/blender/sherman.py`）、四號與虎式砲管修正，三台 GLB 已重新烘焙。
