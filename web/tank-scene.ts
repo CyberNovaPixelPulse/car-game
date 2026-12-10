@@ -16,6 +16,8 @@ import { BattleEffects } from "./tank-battle-effects";
 import { FIRING_FEEDBACK } from "./tank-settings";
 import { battleProjection, battleView } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
+import { DriverCockpit } from "./tank-driver-cockpit";
+import { DRIVER_VIEW } from "./tank-driver-view";
 import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 
 /** Metres from the eye within which an enemy tank keeps full detail. */
@@ -57,6 +59,8 @@ export class TankScene {
   private projectileMeshes = new Map<number, THREE.Mesh>();
   private mgTracers = new Map<number, THREE.Line>();
   private lensSize = new THREE.Vector2();
+  /** Instruments, levers and pedals under the driver's slit. */
+  private cockpit?: DriverCockpit;
   constructor(
     private canvas: HTMLCanvasElement,
     private view: "gunner" | "machine-gun" | "driver" = "gunner",
@@ -123,6 +127,7 @@ export class TankScene {
     this.scene.add(this.tank);
     if (this.view === "driver") {
       buildDriverArmour(this.camera);
+      this.cockpit = new DriverCockpit();
       this.scene.add(this.camera);
     }
     if (this.view === "machine-gun") {
@@ -197,8 +202,10 @@ export class TankScene {
     this.render(state);
     await finishPreparation(this.renderer, () => this.disposed);
   }
-  render(state: TankState) {
+  /** `keys` are this client's held keys; only the driver's cockpit reads them. */
+  render(state: TankState, keys = 0) {
     const t = state.tank;
+    this.cockpit?.present(state, keys, performance.now() / 1000);
     // Render state is a local GPU concern. Simulation/network clocks keep running at full cadence.
     const pose = [
       t.x,
@@ -223,6 +230,7 @@ export class TankScene {
       state.weapon.targets.some((e) => state.time < e.flashUntil) ||
       state.weapon.targets.some((e) => e.hp <= 0) ||
       this.effects.busy ||
+      Boolean(this.cockpit?.busy) ||
       state.time - this.mgKick.at < 0.15;
     const aimState =
       this.view === "machine-gun" ? state.weapon.mg : state.turret;
@@ -238,6 +246,7 @@ export class TankScene {
       state.weapon.shotsFired,
       state.battle.lastHitAt,
       animated ? state.time : 0,
+      this.cockpit?.pose ?? "",
     ].join("|");
     const now = performance.now();
     // A periodic quiet refresh admits asynchronous texture completions without a global loader hook.
@@ -262,10 +271,13 @@ export class TankScene {
       this.view,
     );
     this.camera.position.set(view.x, view.y, view.z);
+    // Only the driver's render camera tilts down to his controls.
+    const pitch =
+      this.view === "driver" ? -DRIVER_VIEW.cameraPitch : view.pitch;
     this.camera.lookAt(
-      view.x + Math.sin(view.yaw) * Math.cos(view.pitch) * 40,
-      view.y + Math.sin(view.pitch) * 40,
-      view.z - Math.cos(view.yaw) * Math.cos(view.pitch) * 40,
+      view.x + Math.sin(view.yaw) * Math.cos(pitch) * 40,
+      view.y + Math.sin(pitch) * 40,
+      view.z - Math.cos(view.yaw) * Math.cos(pitch) * 40,
     );
     // Wave IDs belong to authority. Remove retired groups instead of leaving phantom enemies.
     for (const [id, mesh] of this.targetMeshes) {
@@ -373,6 +385,7 @@ export class TankScene {
       this.renderer.getDrawingBufferSize(this.lensSize).y,
     );
     this.renderer.render(this.scene, this.camera);
+    this.cockpit?.render(this.renderer, this.camera);
   }
   private renderEffects(state: TankState) {
     for (const [id, line] of this.mgTracers) {
@@ -440,6 +453,7 @@ export class TankScene {
     this.cannonFlash?.dispose();
     this.effects?.dispose();
     this.mgFlash?.dispose();
+    this.cockpit?.dispose();
     for (const flash of this.enemyFlashes.values()) flash.dispose();
     this.enemyFlashes.clear();
     this.observer?.disconnect();

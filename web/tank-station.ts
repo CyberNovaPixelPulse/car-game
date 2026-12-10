@@ -12,10 +12,6 @@ import {
 import type { SceneQuality } from "./tank-scene-quality";
 import { REPAIR_RULES, TANK_RULES } from "./tank-settings";
 import { smokeSight } from "./tank-smoke";
-import {
-  presentSpeedometerNeedle,
-  speedometerMarkup,
-} from "./tank-speedometer";
 import { SHELL_LABELS } from "./tank-weapons";
 
 const repairWorkspace = `<section class="repair-workspace" aria-label="車內維修" hidden>
@@ -58,8 +54,8 @@ function stationMarkup(
       <p class="crew-health">共用坦克血量 <strong data-testid="tank-health">${TANK_RULES.maxHp}/${TANK_RULES.maxHp}</strong></p>
       <p data-testid="wave-status"></p>
       <div class="driver-instruments">
-        ${role === "driver" ? speedometerMarkup() : '<p class="speed-readout">速度 <strong data-testid="tank-speed">0.0</strong> m/s</p>'}
-        ${role === "driver" ? "" : '<p><span data-testid="tank-motion">靜止</span> · <span data-testid="tank-contact">車體正常</span></p>'}
+        ${role === "driver" ? '<p class="visually-hidden" role="group" aria-label="駕駛時速表">時速 <strong data-testid="tank-speed">0.0</strong> km/h</p>' : '<p class="speed-readout">速度 <strong data-testid="tank-speed">0.0</strong> m/s</p>'}
+        <p><span data-testid="tank-motion">靜止</span> · <span data-testid="tank-contact">車體正常</span></p>
       </div>
       <p class="heading-readout">車身朝向 <strong data-testid="hull-heading">0°</strong>${role === "driver" ? " · " : "<br>"}砲管朝向 <strong data-testid="turret-heading">0.0°</strong> · 仰角 <strong data-testid="turret-pitch">0.0°</strong></p>
       ${role === "loader" ? '<p class="loader-mode-line"><strong data-testid="loader-mode">裝填模式</strong> · Tab 切換工作</p>' : ""}
@@ -228,7 +224,6 @@ function bindBattleHud(
 ) {
   const wave = readout(root, "wave-status");
   const speed = readout(root, "tank-speed");
-  const speedNeedle = root.querySelector(".speed-needle");
   const motion = readout(root, "tank-motion");
   const contact = readout(root, "tank-contact");
   const heading = readout(root, "hull-heading");
@@ -263,7 +258,6 @@ function bindBattleHud(
     const magnitude = Math.abs(tank.speed);
     const displaySpeed = role === "driver" ? magnitude * 3.6 : magnitude;
     speed.textContent = displaySpeed.toFixed(1);
-    if (speedNeedle) presentSpeedometerNeedle(speedNeedle, displaySpeed);
     motion.textContent = tank.blocked
       ? "受阻"
       : magnitude < 0.05

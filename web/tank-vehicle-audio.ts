@@ -1,6 +1,6 @@
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
-import { AIMING, DRIVING } from "./tank-settings";
+import { AIMING, DRIVING, ENGINE } from "./tank-settings";
 import type { ShellType } from "./tank-weapons";
 import { BattleSounds, type PlayOptions } from "./tank-battle-audio";
 import { VARIANTS, renderOneShot, type OneShot } from "./tank-audio-synth";
@@ -21,7 +21,6 @@ export interface TankAudioFrame {
  * (~83 Hz), high idle ~23 Hz, a raspy spectrum centred near 1 kHz and a
  * heavy cycle-to-cycle lope.
  */
-const ENGINE = { idle: 1050, governed: 2400, order: 4.5 } as const;
 /** Audible track-link spacing on the sprocket, metres. */
 const LINK_PITCH = 0.34;
 /** Sounds made inside the turret are not muffled by the armour. */

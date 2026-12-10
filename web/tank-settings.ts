@@ -1,5 +1,8 @@
 /** Approved starting balance. Geometry/map data and fixed five-second stun stay outside tuning. */
 export const TANK_RULES = { maxHp: 100, waves: 3 } as const;
+/** Continental R975 radial: idle and governed crank speed (rpm), firing order
+ * per crank turn. Shared by the engine sound and the driver's tachometer. */
+export const ENGINE = { idle: 1050, governed: 2400, order: 4.5 } as const;
 export const REPAIR_RULES = {
   hpPerSecond: 2,
   damageWait: 3,

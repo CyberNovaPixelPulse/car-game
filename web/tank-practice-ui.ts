@@ -1,6 +1,5 @@
 import { CREW_ROLES, ROLE_LABELS, type CrewRole } from "./crew";
-import { battleProjection } from "./tank-battle-view";
-import { DRIVER_VIEW } from "./tank-driver-view";
+import { driverOpeningOnScreen } from "./tank-battle-view";
 import type { TankState } from "./tank-core";
 import type { ShellType } from "./tank-weapons";
 
@@ -98,13 +97,9 @@ function fitPracticePanel(
     work?.getBoundingClientRect().top ?? box.bottom,
   );
   if (role === "driver") {
-    const projection = battleProjection("driver", box.width / box.height);
     const openingBottom =
       box.top +
-      (box.height / 2) *
-        (1 +
-          Math.tan(DRIVER_VIEW.verticalFov / 2) /
-            Math.tan(projection.verticalFov / 2));
+      box.height * driverOpeningOnScreen(box.width / box.height).bottom;
     const top = `${Math.ceil(openingBottom + 12)}px`;
     if (panel.style.top !== top) panel.style.top = top;
   }

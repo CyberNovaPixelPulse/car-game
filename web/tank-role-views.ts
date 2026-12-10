@@ -118,12 +118,13 @@ export class TankRoleViews {
     }
   }
 
-  render(state: TankState) {
+  /** `keys` are this client's held keys, for the driver's cockpit controls. */
+  render(state: TankState, keys = 0) {
     const views = this.current;
     if (views?.phase !== "mounted") return;
     const loader = views.loader;
     if (!loader) {
-      views.exterior!.scene.render(state);
+      views.exterior!.scene.render(state, keys);
       return;
     }
 

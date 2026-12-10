@@ -470,7 +470,7 @@ core.present = (state) => {
   )
     runtime.finish();
   presentBattleAudio(state, station.role);
-  views.render(state);
+  views.render(state, held);
 };
 const driveKeys: Record<string, number> = {
   w: DRIVE.forward,

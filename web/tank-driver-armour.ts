@@ -96,6 +96,8 @@ export function buildDriverArmour(camera: THREE.PerspectiveCamera) {
   const workLight = new THREE.PointLight(0x9fb2c8, 0.25, 2, 2);
   workLight.position.set(-0.18, 0.3, -0.1);
   armour.add(workLight);
+  // The render camera looks down at the controls; the vision block stays level.
+  armour.rotation.x = DRIVER_VIEW.cameraPitch;
   camera.add(armour);
 }
 
