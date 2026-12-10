@@ -13,11 +13,11 @@
   - `web/tank-battle-view.ts` 的 `GUNNER_CAMERA` 已改成新模型的耳軸 `trunnion {forward 0.78, height 2.24}`、`offset {forward 0.35, up 0.46}`。**舊 GLB 還在線上，所以這個分支在新 GLB 烘焙好之前不能合進 dev**（否則砲手視角和舊砲管對不上）。
 - `public/art/vehicles/*.glb` 還是舊的。Sherman 全烘焙約 37.5 分鐘（2 CPU），曾被我中止，因為使用者看了對比圖後要求大改。
 
-## 進度（2026-12-11 00:30 更新）
+## 進度（2026-12-11 01:00 更新）
 
-- 謝爾曼大改已完成並推到本分支（`fe1f98b`）：車頂降到 1.86 m、炮塔加高變圓、誘導輪抬高（履帶梯形，84 節）、.50 機槍防空姿態、車首機槍在副駕駛罩下。對比圖已給使用者看（`/home/claude/review/sherman_rework_compare.jpg`），使用者尚未回覆意見。
-- 烘焙：四號完成（`/home/claude/build/panzer.glb`，101 節、10.5 萬面，節點約定沒變，砲口後移 0.6 m）；虎式烘焙中；謝爾曼排在虎式後面自動開始（輸出 `/home/claude/build/sherman.glb`，log `sherman_new.log`）。三個都好之後複製到 `public/art/vehicles/`，跑 `npx tsc --noEmit`、`npm test`、`npm run build`，合併進 dev 推送。
-- 使用者 00:09 新要求（品質優先、可大改、時間不是問題）：用量不夠就保留進度，3:25 自動繼續（已排程）；夠用就接著做下面的待辦。
+- 謝爾曼大改已推到本分支（`fe1f98b`），對比圖已給使用者（尚未回覆意見）。四號、虎式已烘焙到 `/home/claude/build/{panzer,tiger}.glb`（節點約定沒變）；謝爾曼烘焙中（`/home/claude/build/sherman.glb`）。
+- 砲彈（`7ffa222`）：`tools/blender/ammo.py` → `public/art/ammo/shells.glb`；`web/tank-ammo-art.ts`（共用載入）、`web/tank-shell-flights.ts`（飛行中砲彈沿速度擺正＋底部曳光）已接進 `tank-scene.ts`。
+- 內部與特效（`d658ff0`，WIP）：`tools/blender/interior.py`（真實比例炮塔內部，預覽 `--preview x.png --ghosts 1` 會畫出裝填路徑）；`web/tank-interior-scene.ts` 改為載入 `/art/interior/sherman_turret.glb`（**還沒烘焙，合併前一定要先跑 `python3 tools/blender/interior.py`，不然裝填手畫面會載入失敗**）；`web/tank-loader-hands.ts` 路徑改到新砲尾（已降低、離鏡頭遠一點，預覽要再確認）。特效改成實例化面片＋圖集（`tools/fx/make_fx_textures.py` → `public/art/fx/{glow,smoke}.png`），開火／爆炸／穿甲命中／煙霧彈配方都重寫。`npm test` 通過。
 
 ## 待辦（依序）
 
