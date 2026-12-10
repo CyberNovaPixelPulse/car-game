@@ -43,9 +43,13 @@ export function driverOpeningOnScreen(aspect: number) {
  * pivot), so the barrel holds still in view instead of sliding up the screen.
  * Metres from the tank centre along the turret's heading. */
 export const GUNNER_CAMERA = {
-  trunnion: { forward: 0.3, height: 2.38 },
-  // From the trunnions, along the bore and square to it, at zero elevation.
-  offset: { forward: 1.6, up: 0.47 },
+  // The Sherman's M34A1 mount: trunnions 0.78 m ahead of the ring centre at
+  // the 88 in (2.24 m) fire height (tools/blender/sherman.py TRUNNION).
+  trunnion: { forward: 0.78, height: 2.24 },
+  // From the trunnions, along the bore and square to it, at zero elevation:
+  // just over the front of the gun shield and 0.46 m above the bore, so the
+  // outer two thirds of the 75 mm tube lie in the lower part of the view.
+  offset: { forward: 0.35, up: 0.46 },
 } as const;
 
 export function battleView(

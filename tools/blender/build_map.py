@@ -21,8 +21,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
+import bpy  # noqa: E402  (first: the bpy wheel only exposes bmesh after it)
 import bmesh  # noqa: E402
-import bpy  # noqa: E402
 from mathutils import Euler, Matrix, Vector, noise  # noqa: E402
 
 import common as C  # noqa: E402

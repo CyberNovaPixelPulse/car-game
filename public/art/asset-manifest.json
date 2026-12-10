@@ -228,7 +228,7 @@
   "human_readable_manifest": "asset-manifest.md",
   "visual_inspection": "All three actual diffuse textures opened locally and inspected. No preview renders downloaded.",
   "generated_vehicles": {
-    "note": "Original tank models built by tools/blender/build_tank.py (Blender 5.4, `npm run art:tanks`). The bake inputs below are not shipped; only the baked GLB atlases are.",
+    "note": "Original tank models built by tools/blender/build_tank.py and sherman.py (Blender 5.4 or the bpy 5.3 wheel, `npm run art:tanks`). The bake inputs below are not shipped; only the baked GLB atlases are.",
     "outputs": [
       "public/art/vehicles/sherman.glb",
       "public/art/vehicles/panzer.glb",

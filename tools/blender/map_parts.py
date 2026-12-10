@@ -9,8 +9,8 @@ weathered in a bake-only Cycles graph like the tanks.
 import math
 import os
 
+import bpy  # first: the bpy wheel only exposes bmesh after it
 import bmesh
-import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 

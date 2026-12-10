@@ -1,0 +1,751 @@
+"""Medium Tank M4A4 (British Sherman V) as fielded in Normandy, 1944.
+
+Numbers from Hunnicutt's tables (via afvdatabase.com) unless noted:
+  hull 6.06 m long without gun, 2.62 m wide, 2.74 m over the hatch,
+  track centres 2.11 m, ground clearance 0.43 m, fire height 2.24 m,
+  bogie centres 1.62 m apart (the lengthened M4A4 hull), 83 T48 shoes of
+  6 in (152 mm) pitch and 16.56 in (421 mm) width per track, 13-tooth
+  sprocket, turret ring 69 in (1.75 m), glacis 2 in at 56 deg from vertical,
+  75 mm gun M3 3.007 m from muzzle to the rear face of the breech, which puts
+  the muzzle at the front of the hull (zero gun overhang).
+Fit: welded M4A4 hull with direct-vision hoods, one-piece cast differential
+housing, heavy-duty VVSS bogies with trailing return rollers and pressed-spoke
+wheels, D50878 low-bustle turret with pistol port and split commander's
+hatch, M34A1 combination mount (telescope right of the gun, coaxial MG left),
+appliqué plates on the sponsons and turret cheek, the M4A4's rectangular
+radiator bulge on the rear deck, and British crew stowage.
+
+Coordinates: Blender metres, +X to the tank's right, +Y forward, +Z up, origin
+on the ground under the turret ring centre.
+"""
+
+import math
+
+import bpy  # noqa: F401  (first: the bpy wheel only exposes bmesh after it)
+import bmesh
+from mathutils import Matrix, Vector
+
+import common as C
+
+S = (-1, 1)
+PI = math.pi
+
+XT = 1.055  # track centre line
+TRACK_W = 0.421
+PITCH = 0.152
+LINK_HALF = 0.0375  # link centre to its wheel-contact face
+WHEEL_R = 0.254  # 20 in road wheels
+WHEEL_Z = 0.075 + WHEEL_R
+WHEEL_DY = 0.37  # half the wheel spacing within a bogie
+BOGIES = (1.62, 0.0, -1.62)
+PIVOT_Z = 0.7  # wheel arm pivots, high enough that the arms show over the tyres
+RETURN_DY = -0.44  # trailing return roller behind each bracket
+RETURN_Z = 0.93
+RETURN_R = 0.115
+SPROCKET = (2.53, 0.80)
+SPROCKET_R = PITCH / (2 * math.sin(PI / 13))  # 13 teeth on a 6 in pitch
+IDLER = (-2.72, 0.45)
+IDLER_R = 0.24
+
+LOWER_HALF = 0.80  # lower hull side plates between the tracks
+UPPER_HALF = 1.29  # sponson sides over the tracks
+SPONSON = 1.22  # sponson floor
+ROOF = 1.98  # hull roof and engine deck
+RING_Z = 1.98
+GLACIS = (2.18, 1.22, 1.05, 1.98)  # (y, z) at its foot and at the roof line
+TRUNNION = (0.78, 2.24)  # gun trunnion axis: forward, height (fire height 88 in)
+MUZZLE_Y = 3.0
+
+
+def gl(y):
+    """Height of the glacis plate at forward position y."""
+    y0, z0, y1, z1 = GLACIS
+    return z0 + (y0 - y) * (z1 - z0) / (y0 - y1)
+
+
+TILT = math.atan((GLACIS[3] - GLACIS[1]) / (GLACIS[0] - GLACIS[2]))  # from horizontal
+GLACIS_N = (0.0, math.sin(TILT), math.cos(TILT))  # outward normal
+
+
+def on_glacis(y, lift=0.0, x=0.0):
+    return (x, y + GLACIS_N[1] * lift, gl(y) + GLACIS_N[2] * lift)
+
+
+def frame(o, X, Y, Z):
+    """Matrix whose columns are the given axes, placed at o."""
+    return Matrix(((X[0], Y[0], Z[0], o[0]), (X[1], Y[1], Z[1], o[1]), (X[2], Y[2], Z[2], o[2]), (0, 0, 0, 1)))
+
+
+def _merge(bm, src):
+    me = bpy.data.meshes.new("tmp")
+    src.to_mesh(me)
+    src.free()
+    bm.from_mesh(me)
+    bpy.data.meshes.remove(me)
+
+
+# ------------------------------------------------------------ track
+
+
+def t48_link_bm():
+    """One T48 shoe and the connectors at its leading joint, in its own frame:
+    X across the track, Y along the run, -Z toward the ground. Rubber chevron
+    block bonded to a steel shoe, two rubber-bushed pins, steel end connectors
+    with wedge bolts, and the centre guide that runs between the dual wheels."""
+    bm = bmesh.new()
+    p = PITCH
+    shoe = p * 0.74
+    # steel shoe body and the rubber block bonded to its ground face
+    _merge(bm, C.bm_box((0.36, shoe, 0.026), (0, 0, 0.02)))
+    _merge(bm, C.bm_box((0.34, shoe * 0.96, 0.03), (0, 0, -0.008)))
+    # chevron: two raised rubber bars meeting at the centre line
+    for sx in S:
+        _merge(bm, C.bm_box((0.17, 0.038, 0.02), (sx * 0.083, -0.006, -0.032), (0, 0, sx * 0.38)))
+    # rubber-bushed pins, front and rear of the shoe
+    for y in (-p * 0.37, p * 0.37):
+        _merge(bm, C.bm_cyl(0.017, 0.4, 8, (0, y, 0.016), (0, PI / 2, 0)))
+    # end connectors clamping this shoe's front pin to the next shoe's rear pin
+    for sx in S:
+        _merge(bm, C.bm_box((0.034, 0.075, 0.05), (sx * 0.2, p * 0.5, 0.012)))
+        _merge(bm, C.bm_cyl(0.013, 0.03, 6, (sx * 0.225, p * 0.5, 0.012), (0, PI / 2, 0)))  # wedge nut
+    # centre guide: clamp plus the horn that rides between the wheels
+    _merge(bm, C.bm_box((0.05, 0.07, 0.04), (0, p * 0.5, 0.03)))
+    _merge(bm, C.bm_hull([(sx * 0.016, y, z) for sx in S for y, z in
+                          ((p * 0.5 - 0.035, 0.045), (p * 0.5 + 0.035, 0.045), (p * 0.5 - 0.018, 0.105), (p * 0.5 + 0.018, 0.105))]))
+    return bm
+
+
+# ------------------------------------------------------------ wheels (local: axle along X, +X outward)
+
+
+def pressed_spoke_wheel(k, g, r=WHEEL_R, gap=0.03, width=0.09, spokes=5, tyre=0.042):
+    """Dual 20 in pressed-spoke road wheel. Each half rides on one bearing of the
+    arm's spindle; the centre gap takes the wheel arm and the track guides."""
+    rim = r - tyre
+    for s in S:
+        a, b = s * gap, s * (gap + width)
+        lo, hi = min(a, b), max(a, b)
+        # rubber tyre with rounded shoulders
+        prof = [(rim, lo), (r - 0.01, lo), (r, lo + 0.012), (r, hi - 0.012), (r - 0.01, hi), (rim, hi)]
+        k.lathe(g, prof, 40, rot=(0, PI / 2, 0), mat="rubber", closed=True, smooth=50)
+        # steel rim channel under the tyre
+        k.lathe(g, [(rim - 0.022, lo + 0.004), (rim + 0.002, lo + 0.004), (rim + 0.002, hi - 0.004), (rim - 0.022, hi - 0.004)],
+                40, rot=(0, PI / 2, 0), mat="paint", closed=True, smooth=50)
+        face = hi if s > 0 else lo  # outer face of this half
+        web = face - s * 0.028
+        # pressed hub boss and spokes, dished inward toward the rim
+        k.lathe(g, [(0.0, web - s * 0.02), (0.085, web - s * 0.02), (0.095, web), (0.095, web + s * 0.022), (0.0, web + s * 0.022)],
+                32, rot=(0, PI / 2, 0), mat="paint", closed=True, smooth=40)
+        for i in range(spokes):
+            ang = 2 * PI * (i + 0.5 * (s > 0)) / spokes
+            c, sn = math.cos(ang), math.sin(ang)
+            t = (-sn, c)  # tangent in the wheel plane
+            pts = []
+            for rr, half, dx in ((0.088, 0.03, 0.0), (rim - 0.018, 0.048, -s * 0.014)):
+                for w in (-half, half):
+                    for e in (-0.007, 0.007):
+                        pts.append((web + dx + e, c * rr + t[0] * w, sn * rr + t[1] * w))
+            k.hull(g, pts, mat="paint", bevel=0.004)
+        # hub cap and wheel nuts on the outer half only
+        if s > 0:
+            k.lathe(g, [(0.0, face + 0.03), (0.035, face + 0.028), (0.055, face + 0.012), (0.06, face - 0.01), (0.0, face - 0.01)],
+                    24, rot=(0, PI / 2, 0), mat="steel", smooth=40)
+            for i in range(6):
+                ang = 2 * PI * i / 6
+                k.cyl(g, 0.01, 0.02, (face + 0.004, math.cos(ang) * 0.075, math.sin(ang) * 0.075), rot=(0, PI / 2, 0),
+                      mat="steel", segs=6, bevel=0)
+    k.cyl_x(g, 0.03, 2 * gap + 0.01, (0, 0, 0), mat="steel", segs=12, bevel=0)  # spindle in the gap
+
+
+def vvss_sprocket(k, g):
+    """13-tooth plain sprocket: two toothed rings on a cast hub; the teeth mesh
+    with the track's end connectors at both edges of the track."""
+    root = SPROCKET_R - 0.04
+    for x in (-0.2, 0.2):
+        k.cyl_x(g, root, 0.032, (x, 0, 0), mat="steel", segs=52, bevel=0.003)
+        for i in range(13):
+            ang = 2 * PI * (i + 0.5) / 13
+            c, sn = math.cos(ang), math.sin(ang)
+            t = (-sn, c)
+            pts = []
+            for rr, half in ((root - 0.01, 0.034), (SPROCKET_R + 0.01, 0.024), (SPROCKET_R + 0.032, 0.012)):
+                for w in (-half, half):
+                    for e in (-0.016, 0.016):
+                        pts.append((x + e, c * rr + t[0] * w, sn * rr + t[1] * w))
+            k.hull(g, pts, mat="steel", bevel=0.003)
+        k.bolts(g, [(x + (0.018 if x > 0 else -0.018), math.cos(2 * PI * i / 13) * (root - 0.03), math.sin(2 * PI * i / 13) * (root - 0.03))
+                    for i in range(13)], "x", r=0.011, h=0.014, mat="steel")
+    # cast hub drum between the rings, dished outer face, centre cap and bolts
+    prof = [(0.0, -0.26), (0.16, -0.26), (0.19, -0.2), (0.2, -0.17), (0.2, 0.17), (0.19, 0.2), (0.15, 0.23), (0.1, 0.26),
+            (0.07, 0.3), (0.0, 0.3)]
+    k.lathe(g, prof, 40, rot=(0, PI / 2, 0), mat="cast", smooth=45)
+    for i in range(10):
+        ang = 2 * PI * i / 10
+        k.cyl(g, 0.014, 0.03, (0.262, math.cos(ang) * 0.12, math.sin(ang) * 0.12), rot=(0, PI / 2, 0), mat="steel", segs=6, bevel=0)
+    for i in range(6):  # ribs from the hub out to the rings, seen through the gaps
+        ang = 2 * PI * i / 6
+        k.box(g, (0.36, 0.03, 0.05), (0, math.cos(ang) * 0.22, math.sin(ang) * 0.22), rot=(ang - PI / 2, 0, 0), mat="cast", bevel=0.008)
+
+
+def spoked_idler(k, g, r=IDLER_R):
+    """Dual steel-rimmed idler with six pressed spokes per half."""
+    for s in S:
+        lo, hi = sorted((s * 0.03, s * 0.115))
+        k.lathe(g, [(r - 0.03, lo), (r - 0.004, lo), (r, lo + 0.006), (r, hi - 0.006), (r - 0.004, hi), (r - 0.03, hi)], 40,
+                rot=(0, PI / 2, 0), mat="steel", closed=True, smooth=50)
+        web = (hi if s > 0 else lo) - s * 0.03
+        k.lathe(g, [(0.0, web - s * 0.02), (0.08, web - s * 0.02), (0.09, web), (0.09, web + s * 0.02), (0.0, web + s * 0.02)],
+                32, rot=(0, PI / 2, 0), mat="paint", closed=True)
+        for i in range(6):
+            ang = 2 * PI * (i + 0.5 * (s > 0)) / 6
+            c, sn = math.cos(ang), math.sin(ang)
+            t = (-sn, c)
+            pts = []
+            for rr, half in ((0.085, 0.026), (r - 0.028, 0.04)):
+                for w in (-half, half):
+                    for e in (-0.008, 0.008):
+                        pts.append((web + e, c * rr + t[0] * w, sn * rr + t[1] * w))
+            k.hull(g, pts, mat="paint", bevel=0.004)
+    k.lathe(g, [(0.0, 0.17), (0.045, 0.165), (0.06, 0.13), (0.06, -0.13), (0.0, -0.13)], 24, rot=(0, PI / 2, 0), mat="steel")
+    k.bolts(g, [(0.14, math.cos(2 * PI * i / 6) * 0.07, math.sin(2 * PI * i / 6) * 0.07) for i in range(6)], "x", r=0.01, h=0.02, mat="steel")
+
+
+# ------------------------------------------------------------ running gear (static parts)
+
+
+def vvss_bogie(k, g, sx, yb):
+    """Heavy-duty VVSS bogie: cast bracket bolted to the hull side with a track
+    skid on top, two volute springs between its legs, two wheel arms on
+    pivots whose inner ends bear up on the springs, and the return roller on
+    a trailing arm behind the bracket."""
+    xc = sx * XT
+    xi = sx * (LOWER_HALF + 0.01)
+    xo = sx * (XT + 0.115)
+    # mounting flange on the hull side
+    k.box(g, (0.03, 0.66, 0.46), (sx * (LOWER_HALF + 0.015), yb, 0.84), mat="cast", bevel=0.012)
+    k.bolts(g, [(sx * (LOWER_HALF + 0.032), yb + dy, z) for dy in (-0.28, -0.1, 0.1, 0.28) for z in (0.66, 1.02)], "x", r=0.018, h=0.02, mat="steel")
+    # bracket top: a cast box spanning out over the track centre
+    top = []
+    for x in (xi, xo):
+        for y, z in ((yb - 0.27, 1.0), (yb + 0.27, 1.0), (yb - 0.25, 0.86), (yb + 0.25, 0.86), (yb - 0.21, 0.78), (yb + 0.21, 0.78)):
+            top.append((x, y, z))
+    k.hull(g, top, mat="cast", bevel=0.03, segs=3)
+    # legs carrying the arm pivots; gusset ribs on the outer face
+    for dy in (-1, 1):
+        leg = []
+        for x in (xc - sx * 0.07, xo):
+            for y, z in ((yb + dy * 0.08, 0.82), (yb + dy * 0.24, 0.82), (yb + dy * 0.09, 0.7), (yb + dy * 0.2, 0.68)):
+                leg.append((x, y, z))
+        k.hull(g, leg, mat="cast", bevel=0.02)
+        k.cyl_x(g, 0.06, abs(xo - xc) + 0.09, (xc + sx * 0.02, yb + dy * 0.15, PIVOT_Z), mat="cast", segs=18, bevel=0.008)
+        k.cyl_x(g, 0.028, 0.02, (xo + sx * 0.01, yb + dy * 0.15, PIVOT_Z), mat="steel", segs=10, bevel=0)
+        k.box(g, (0.025, 0.05, 0.2), (xo + sx * 0.01, yb + dy * 0.12, 0.9), mat="cast", bevel=0.006)
+    # track skid riding the upper run, and the skid's bolts
+    k.box(g, (0.11, 0.6, 0.03), (xc, yb + 0.02, 1.018), mat="steel", bevel=0.008)
+    k.bolts(g, [(xc, yb + dy, 1.036) for dy in (-0.2, 0.0, 0.2)], "z", r=0.012, h=0.01, mat="steel")
+    # two volute springs side by side between the legs: telescoping scrolls
+    for dx in (-0.058, 0.058):
+        for i in range(6):
+            rr = 0.056 - i * 0.004
+            k.cyl(g, rr, 0.045, (xc + dx, yb, 0.57 + i * 0.04), mat="paint", segs=14, bevel=0.003)
+        k.cyl(g, 0.062, 0.022, (xc + dx, yb, 0.81), mat="cast", segs=14, bevel=0.003)
+    k.box(g, (0.24, 0.1, 0.04), (xc, yb, 0.55), mat="cast", bevel=0.01)  # spring seat on the gudgeons
+    # wheel arms: pivot to spindle, inner gudgeon under the spring seat
+    for dy in (-1, 1):
+        piv = (xc, yb + dy * 0.15, PIVOT_Z)
+        hub = (xc, yb + dy * WHEEL_DY, WHEEL_Z)
+        k.bar(g, piv, hub, 0.05, 0.1, mat="cast", bevel=0.012)
+        k.cyl_x(g, 0.06, 0.05, hub, mat="cast", segs=16, bevel=0.006)
+        k.bar(g, piv, (xc, yb + dy * 0.04, 0.55), 0.06, 0.07, mat="cast", bevel=0.01)
+    # trailing return roller on its arm
+    ry = yb + RETURN_DY
+    k.bar(g, (xc, yb - 0.22, 0.97), (xc, ry, RETURN_Z), 0.05, 0.07, mat="cast", bevel=0.01)
+    k.cyl_x(g, 0.04, 0.26, (xc, ry, RETURN_Z), mat="steel", segs=14)
+    for s in S:
+        lo, hi = sorted((s * 0.025, s * 0.115))
+        k.lathe(g, [(0.055, lo), (RETURN_R - 0.004, lo), (RETURN_R, lo + 0.006), (RETURN_R, hi - 0.006), (RETURN_R - 0.004, hi), (0.055, hi)],
+                28, loc=(xc, ry, RETURN_Z), rot=(0, PI / 2, 0), mat="steel", closed=True)
+    k.cyl_x(g, 0.045, 0.02, (xc + sx * 0.125, ry, RETURN_Z), mat="steel", segs=12, bevel=0)
+    return (ry, RETURN_Z, RETURN_R + LINK_HALF)
+
+
+# ------------------------------------------------------------ hull
+
+
+def lower_hull(k, H):
+    # side plates and belly between the tracks
+    prof = [(2.2, 0.47), (2.2, SPONSON), (-2.98, SPONSON), (-2.98, 0.6), (-2.84, 0.43), (2.05, 0.43)]
+    k.hull(H, [(sx * LOWER_HALF, y, z) for sx in S for y, z in prof], bevel=0.02)
+    # M4A4 belly blister for the cooling fan, bolted on
+    k.box(H, (1.02, 0.66, 0.07), (0, -2.38, 0.41), bevel=0.02)
+    k.bolts(H, [(sx * 0.47, -2.38 + dy, 0.37) for sx in S for dy in (-0.25, 0.0, 0.25)], "z", r=0.014, h=0.01)
+    # one-piece cast differential and final drive housing ("sharp nose")
+    prof = [(2.15, 1.255), (2.48, 1.2), (2.74, 1.07), (2.91, 0.9), (2.99, 0.74), (2.97, 0.6), (2.85, 0.49), (2.58, 0.43), (2.15, 0.43)]
+    cy, cz = 2.6, 0.83
+    pts = [(sx * 0.8, y, z) for sx in S for y, z in prof]
+    pts += [(sx * 0.835, cy + (y - cy) * 0.9, cz + (z - cz) * 0.86) for sx in S for y, z in prof]
+    pts += [(0.0, cy + (y - cy) * 1.025, z) for y, z in prof if y > 2.5]
+    k.hull(H, pts, mat="cast", bevel=0.035, segs=3, smooth=55)
+    # bolted flange where the housing meets the hull
+    k.box(H, (1.88, 0.07, 0.04), (0, 2.17, 1.258), mat="cast", bevel=0.01)
+    k.bolts(H, [(x / 10, 2.17, 1.282) for x in range(-9, 10)], "z", r=0.02, h=0.022, mat="steel")
+    for sx in S:
+        # final drive housings behind the sprockets
+        k.lathe(H, [(0.0, 0.0), (0.24, 0.0), (0.245, 0.012), (0.23, 0.03), (0.0, 0.035)], 32,
+                loc=(sx * 0.8, *SPROCKET), rot=(0, sx * PI / 2, 0), mat="cast", smooth=45)
+        k.bolts(H, [(sx * 0.835, SPROCKET[0] + math.cos(2 * PI * i / 12) * 0.215, SPROCKET[1] + math.sin(2 * PI * i / 12) * 0.215)
+                    for i in range(12)], "x", r=0.013, h=0.014, mat="steel")
+        k.bolts(H, [(sx * 0.875, y, z) for y, z in ((2.3, 1.15), (2.55, 1.08), (2.75, 0.95), (2.88, 0.78))], "x", r=0.02, h=0.03, mat="steel")
+        # tow clevises with their pins
+        k.box(H, (0.12, 0.14, 0.17), (sx * 0.6, 2.93, 0.6), mat="cast", bevel=0.02)
+        k.cyl_x(H, 0.032, 0.2, (sx * 0.6, 2.98, 0.58), mat="steel", segs=12)
+        # rear idler brackets and track adjusters
+        k.bar(H, (sx * 0.84, -2.86, 0.82), (sx * 0.9, IDLER[0], IDLER[1]), 0.07, 0.11, mat="cast")
+        k.box(H, (0.06, 0.3, 0.22), (sx * 0.83, -2.62, 0.72), mat="cast", bevel=0.015)
+        k.strut(H, (sx * 0.86, -2.5, 0.78), (sx * 0.9, IDLER[0] + 0.05, IDLER[1] + 0.08), 0.022, mat="steel")
+        k.cyl_x(H, 0.06, 0.12, (sx * 0.95, IDLER[0], IDLER[1]), mat="steel", segs=16)
+
+
+def upper_hull(k, H):
+    y0, z0, y1, z1 = GLACIS
+    k.hull(H, [(sx * UPPER_HALF, y, z) for sx in S for y, z in [(y0, z0), (y1, z1), (-2.86, ROOF), (-3.02, SPONSON)]], bevel=0.018)
+    for sx in S:
+        k.weld(H, (sx * UPPER_HALF, y0, z0), (sx * UPPER_HALF, y1, z1))
+        k.weld(H, (sx * UPPER_HALF, y0, z0), (sx * UPPER_HALF, -3.02, z0))
+        k.weld(H, (sx * UPPER_HALF, -0.45, z0), (sx * UPPER_HALF, -0.45, ROOF))
+        k.weld(H, (sx * UPPER_HALF, -2.86, ROOF), (sx * UPPER_HALF, -3.02, SPONSON))
+        k.bolts(H, [(sx * (UPPER_HALF + 0.03), y / 10, SPONSON - 0.01) for y in range(-28, 21, 4)], "x", r=0.014, h=0.012)
+    k.weld(H, (-UPPER_HALF, y1, z1), (UPPER_HALF, y1, z1))
+    k.weld(H, (-UPPER_HALF, y0, z0), (UPPER_HALF, y0, z0))
+    # turret ring splash guard on the roof
+    k.lathe(H, [(0.975, ROOF - 0.005), (1.0, ROOF - 0.005), (1.0, ROOF + 0.035), (0.99, ROOF + 0.045), (0.975, ROOF + 0.045)], 80, mat="paint", closed=True)
+
+
+def hoods(k, H):
+    """Driver (left) and co-driver (right) hoods cast into the 56 deg glacis,
+    each with a direct-vision slot and its raised visor, a periscope and the
+    small hatch on top; the co-driver works the bow machine gun."""
+    for c in (-0.6, 0.6):
+        pts = []
+        for sx in S:
+            pts += [(c + sx * 0.27, 1.755, gl(1.755) - 0.03), (c + sx * 0.27, 1.755, 1.975), (c + sx * 0.25, 1.715, 2.045),
+                    (c + sx * 0.25, 1.1, 2.045), (c + sx * 0.27, 1.04, 1.96)]
+        k.hull(H, pts, mat="cast", bevel=0.05, segs=4)
+        k.weld(H, (c - 0.27, 1.755, gl(1.755)), (c - 0.27, 1.06, gl(1.06)))
+        k.weld(H, (c + 0.27, 1.755, gl(1.755)), (c + 0.27, 1.06, gl(1.06)))
+        k.weld(H, (c - 0.27, 1.756, gl(1.756)), (c + 0.27, 1.756, gl(1.756)))
+        # direct-vision slot with its armoured visor hinged up and open
+        k.box(H, (0.22, 0.03, 0.032), (c, 1.762, 1.86), mat="dark", bevel=0)
+        k.box(H, (0.26, 0.06, 0.08), (c, 1.79, 1.93), rot=(0.55, 0, 0), mat="cast", bevel=0.012)
+        k.cyl_x(H, 0.018, 0.3, (c, 1.765, 1.915), mat="steel", segs=10)
+        k.bar(H, (c + 0.16, 1.76, 1.9), (c + 0.16, 1.84, 1.98), 0.016, 0.016, mat="steel")
+        # small hatch on the hood roof, side hinge, handle, its periscope and guard
+        k.box(H, (0.42, 0.5, 0.024), (c, 1.37, 2.058), bevel=0.008)
+        k.cyl_y(H, 0.024, 0.4, (c + (0.23 if c > 0 else -0.23), 1.37, 2.06), mat="steel", segs=10)
+        k.bar(H, (c - 0.1, 1.2, 2.085), (c + 0.1, 1.2, 2.085), 0.018, 0.018, mat="steel")
+        px = c + (-0.08 if c > 0 else 0.08)
+        k.box(H, (0.1, 0.17, 0.08), (px, 1.5, 2.11), bevel=0.01)
+        k.box(H, (0.085, 0.012, 0.05), (px, 1.586, 2.11), mat="dark", bevel=0)
+        for dx in (-0.065, 0.065):
+            k.strut(H, (px + dx, 1.42, 2.07), (px + dx, 1.62, 2.16), 0.008, mat="paint", segs=6)
+        k.strut(H, (px - 0.065, 1.62, 2.16), (px + 0.065, 1.62, 2.16), 0.008, mat="paint", segs=6)
+        # periscope in the hood front corner (early DV hoods)
+        qx = c + (0.13 if c > 0 else -0.13)
+        k.box(H, (0.09, 0.14, 0.06), (qx, 1.66, 2.08), bevel=0.008)
+        k.box(H, (0.075, 0.012, 0.04), (qx, 1.731, 2.08), mat="dark", bevel=0)
+
+
+def front_fittings(k, H):
+    # bow machine gun ball mount ahead of the co-driver
+    bx, by = 0.42, 1.88
+    base = on_glacis(by, 0.0, bx)
+    k.cyl(H, 0.15, 0.05, base, rot=(-TILT, 0, 0), mat="cast", segs=32, bevel=0.01)
+    ball = on_glacis(by, 0.05, bx)
+    k.add(H, C.bm_sphere(0.1, ball, segs=22, rings=12), "cast", 0.0)
+    tip = (bx, ball[1] + 0.36, ball[2] - 0.02)
+    k.strut(H, ball, tip, 0.021, mat="steel", segs=12)  # perforated barrel jacket
+    for i in range(5):
+        t = 0.3 + i * 0.13
+        p = [ball[j] + (tip[j] - ball[j]) * t for j in range(3)]
+        k.strut(H, (p[0], p[1] - 0.012, p[2]), (p[0], p[1] + 0.012, p[2]), 0.0225, mat="dark", segs=12)
+    k.strut(H, tip, (bx, tip[1] + 0.06, tip[2] - 0.003), 0.011, mat="dark", segs=10)
+    # headlights in brush guards, siren
+    for sx in S:
+        x, y = sx * 1.02, 2.0
+        g = gl(y)
+        k.lathe(H, [(0.0, 0.0), (0.07, 0.0), (0.078, 0.06), (0.075, 0.12), (0.0, 0.12)], 20, loc=(x, y - 0.04, g + 0.13),
+                rot=(-PI / 2, 0, 0), mat="steel")
+        k.cyl_y(H, 0.062, 0.008, (x, y + 0.085, g + 0.13), mat="dark", segs=20, bevel=0)
+        k.strut(H, (x, y, g), (x, y, g + 0.07), 0.016)
+        for dx in (-0.12, 0.12):
+            k.strut(H, (x + dx, y - 0.1, gl(y - 0.1)), (x + dx, y + 0.15, g + 0.27), 0.012)
+        k.strut(H, (x - 0.12, y + 0.15, g + 0.27), (x + 0.12, y + 0.15, g + 0.27), 0.012)
+        k.strut(H, (x - 0.12, y + 0.07, g + 0.2), (x + 0.12, y + 0.07, g + 0.2), 0.009)
+    sx_, sy_ = -0.76, 2.04
+    k.lathe(H, [(0.0, 0.0), (0.07, 0.0), (0.075, 0.08), (0.06, 0.17), (0.0, 0.18)], 20, loc=(sx_, sy_ - 0.06, gl(sy_) + 0.1),
+            rot=(-PI / 2, 0, 0), mat="steel")
+    k.cyl_y(H, 0.05, 0.01, (sx_, sy_ + 0.12, gl(sy_) + 0.1), mat="dark", segs=18, bevel=0)
+    k.box(H, (0.05, 0.08, 0.08), (sx_, sy_, gl(sy_) + 0.04), mat="steel", bevel=0.006)
+    # lifting eyes at the glacis corners
+    for sx in S:
+        k.eye(H, (sx * 1.15, 1.2, ROOF + 0.01), "z")
+    # spare T48 shoes hung on the glacis as extra protection, on welded bars
+    up = (0.0, -math.cos(TILT), math.sin(TILT))
+    down = tuple(-v for v in GLACIS_N)
+    y = 1.98
+    for i in range(5):
+        x = -0.74 + i * PITCH
+        bm = t48_link_bm()
+        bm.transform(frame(on_glacis(y, 0.036, x), up, (-1, 0, 0), down))
+        k.add(H, bm, "rubber", 0.0)
+    for dy in (-0.15, 0.15):
+        a = on_glacis(y + dy * math.cos(TILT), 0.07, -0.86)
+        b = on_glacis(y + dy * math.cos(TILT), 0.07, -0.05)
+        k.bar(H, a, b, 0.025, 0.02, mat="paint")
+    # sand-shield rails and the front and rear track guards
+    for sx in S:
+        k.bar(H, (sx * 1.3, 2.15, 1.21), (sx * 1.3, -3.0, 1.21), 0.04, 0.03, mat="paint")
+        k.box(H, (0.45, 0.62, 0.012), (sx * 1.07, 2.45, 1.2), rot=(-0.18, 0, 0), bevel=0.003)
+        k.box(H, (0.45, 0.42, 0.012), (sx * 1.07, -3.18, 1.2), rot=(0.12, 0, 0), bevel=0.003)
+        k.bar(H, (sx * 1.29, 2.76, 1.15), (sx * 1.29, 2.15, 1.25), 0.02, 0.04, mat="paint")
+
+
+def side_fittings(k, H):
+    # appliqué plates over the sponson ammunition racks: two right, one left
+    for sx, y0, y1 in ((1, 0.25, 0.95), (1, -0.85, -0.25), (-1, 0.35, 1.0)):
+        x = sx * (UPPER_HALF + 0.0125)
+        k.box(H, (0.025, y1 - y0, 0.54), (x, (y0 + y1) / 2, 1.63), bevel=0.006)
+        for z in (1.36, 1.9):
+            k.weld(H, (x, y0, z), (x, y1, z), r=0.009)
+        for y in (y0, y1):
+            k.weld(H, (x, y, 1.36), (x, y, 1.9), r=0.009)
+    # lifting eyes at the rear corners, grab handles
+    for sx in S:
+        k.eye(H, (sx * 1.16, -2.8, ROOF + 0.01), "z")
+    # tow cable along the left sponson with eye loops and clamps
+    cz = 1.82
+    k.strut(H, (-1.31, -0.15, cz), (-1.31, -2.6, cz), 0.022, mat="steel", segs=10)
+    for y in (-0.15, -2.6):
+        k.ring(H, 0.07, 0.018, (-1.31, y + (0.07 if y > -1 else -0.07), cz), rot=(0, PI / 2, 0), mat="steel")
+    for y in (-0.6, -1.4, -2.2):
+        k.box(H, (0.04, 0.05, 0.08), (-1.305, y, cz), mat="paint", bevel=0.006)
+
+
+def engine_deck(k, H):
+    """M4A4 deck: two big hinged engine doors behind the turret, fuel fillers at
+    the edges, a thin air-inlet grille and the square-cornered radiator bulge."""
+    for sx in S:
+        x = sx * 0.53
+        k.box(H, (0.93, 1.02, 0.018), (x, -1.82, ROOF + 0.009), bevel=0.005)
+        for y in (-1.45, -2.2):
+            k.cyl_y(H, 0.024, 0.16, (sx * 0.08, y, ROOF + 0.02), mat="steel", segs=10)
+        k.bar(H, (x - 0.12, -1.42, ROOF + 0.035), (x + 0.12, -1.42, ROOF + 0.035), 0.018, 0.018, mat="steel")
+        for y in (-1.02, -2.3):
+            k.cyl(H, 0.065, 0.035, (sx * 1.07, y, ROOF + 0.017), mat="steel", segs=20)
+            k.cyl(H, 0.028, 0.02, (sx * 1.07, y, ROOF + 0.04), mat="steel", segs=12)
+    k.weld(H, (-UPPER_HALF, -0.95, ROOF), (UPPER_HALF, -0.95, ROOF), r=0.009)
+    # thin air-inlet grille across the deck
+    k.box(H, (1.9, 0.12, 0.024), (0, -2.42, ROOF + 0.012), bevel=0.004)
+    for i in range(24):
+        k.box(H, (0.012, 0.1, 0.03), (-0.92 + i * 0.08, -2.42, ROOF + 0.024), mat="dark", bevel=0)
+    # radiator bulge with its filler cap
+    k.box(H, (2.2, 0.34, 0.1), (0, -2.68, ROOF + 0.05), bevel=0.008)
+    k.cyl(H, 0.07, 0.04, (0.0, -2.66, ROOF + 0.12), mat="steel", segs=20)
+    k.bolts(H, [(x / 10, y, ROOF + 0.1) for x in range(-10, 11, 2) for y in (-2.53, -2.83)], "z", r=0.012, h=0.008)
+    # pioneer tools along the deck edges: shovel, crowbar, axe, sledge
+    k.strut(H, (-1.2, -1.15, ROOF + 0.03), (-1.2, -2.1, ROOF + 0.03), 0.016, mat="paint")
+    k.box(H, (0.17, 0.26, 0.02), (-1.2, -2.24, ROOF + 0.025), bevel=0.004, mat="steel")
+    k.strut(H, (1.2, -1.15, ROOF + 0.03), (1.2, -2.8, ROOF + 0.03), 0.014, mat="steel")
+    k.strut(H, (-1.2, -2.42, ROOF + 0.03), (-1.2, -2.85, ROOF + 0.03), 0.017, mat="paint")
+    k.box(H, (0.06, 0.16, 0.025), (-1.2, -2.42, ROOF + 0.03), mat="steel", bevel=0.004)
+    k.strut(H, (1.12, -1.2, ROOF + 0.03), (1.12, -1.95, ROOF + 0.03), 0.017, mat="paint")
+    k.box(H, (0.07, 0.13, 0.07), (1.12, -1.18, ROOF + 0.04), mat="steel", bevel=0.01)
+    for y in (-1.5, -2.0, -2.6):
+        for x in (-1.2, 1.2):
+            k.box(H, (0.06, 0.04, 0.04), (x, y, ROOF + 0.03), mat="steel", bevel=0.004)
+
+
+def rear_plate(k, H):
+    """Sloped upper rear plate, lower rear with square air cleaners, tail
+    lights, towing pintle and the exhaust deflector between the idlers."""
+    rear = lambda z: -3.02 + (z - SPONSON) * 0.16 / (ROOF - SPONSON)  # noqa: E731
+    rot = (-math.atan(0.16 / (ROOF - SPONSON)), 0, 0)
+    for sx in S:
+        k.box(H, (0.1, 0.06, 0.07), (sx * 1.02, rear(1.88) - 0.04, 1.88), mat="steel", bevel=0.01)
+        k.box(H, (0.07, 0.012, 0.045), (sx * 1.02, rear(1.88) - 0.072, 1.88), mat="dark", bevel=0)
+        k.strut(H, (sx * 0.94, rear(1.8) - 0.01, 1.8), (sx * 0.94, rear(1.95) - 0.12, 1.95), 0.01)
+        k.strut(H, (sx * 1.1, rear(1.8) - 0.01, 1.8), (sx * 1.1, rear(1.95) - 0.12, 1.95), 0.01)
+        # square air cleaners on the lower rear plate
+        k.box(H, (0.3, 0.24, 0.42), (sx * 0.72, -3.11, 0.95), bevel=0.02)
+        k.box(H, (0.32, 0.03, 0.03), (sx * 0.72, -3.11, 1.17), mat="steel", bevel=0.005)
+        k.cyl(H, 0.05, 0.1, (sx * 0.72, -3.02, 1.21), mat="rubber", segs=14)
+        for z in (0.82, 1.08):
+            k.bar(H, (sx * 0.56, -3.235, z), (sx * 0.88, -3.235, z), 0.02, 0.015, mat="steel")
+    # lower rear plate, the deflector and pintle
+    k.box(H, (1.6, 0.03, 0.62), (0, -2.99, 0.91), bevel=0.006)
+    k.hull(H, [(sx * 0.42, y, z) for sx in S for y, z in [(-2.98, 0.82), (-3.16, 0.74), (-3.22, 0.6), (-3.1, 0.52), (-2.98, 0.55)]],
+           bevel=0.01, smooth=50)
+    k.box(H, (0.16, 0.16, 0.12), (0, -3.05, 1.0), mat="steel", bevel=0.02)
+    k.cyl(H, 0.05, 0.18, (0, -3.15, 1.0), mat="steel", segs=14)
+    # British stowage bin on the upper rear plate, a jerrycan either side
+    k.box(H, (1.12, 0.3, 0.42), (0, rear(1.55) - 0.17, 1.55), rot=rot, bevel=0.015)
+    k.box(H, (1.14, 0.32, 0.03), (0, rear(1.77) - 0.17, 1.77), rot=rot, bevel=0.008)
+    for x in (-0.4, 0.4):
+        k.box(H, (0.06, 0.02, 0.08), (x, rear(1.62) - 0.33, 1.62), mat="steel", bevel=0.004)
+    for x in (-0.82, 0.82):
+        k.box(H, (0.17, 0.34, 0.44), (x, rear(1.5) - 0.11, 1.5), rot=rot, bevel=0.02)
+        for dy in (-0.06, 0.0, 0.06):
+            k.bar(H, (x, rear(1.72) - 0.11 + dy, 1.73), (x, rear(1.72) - 0.11 + dy, 1.76), 0.03, 0.012)
+        k.bar(H, (x - 0.1, rear(1.35) - 0.29, 1.35), (x + 0.1, rear(1.35) - 0.29, 1.35), 0.02, 0.02, mat="steel")
+
+
+def stowage(k, H):
+    # bedroll and tarpaulin strapped on the radiator bulge, crew kit bags
+    k.cyl_x(H, 0.15, 1.75, (0, -2.68, ROOF + 0.24), mat="canvas", segs=28, bevel=0.03, scale=(0.85, 1, 1))
+    for x in (-0.6, 0.0, 0.6):
+        k.ring(H, 0.152, 0.012, (x, -2.68, ROOF + 0.24), rot=(0, PI / 2, 0), mat="rubber", segs=28, sides=4)
+    for x, y, w in ((-0.6, -2.18, 0.42), (0.55, -2.15, 0.36)):
+        k.box(H, (w, 0.3, 0.22), (x, y, ROOF + 0.12), mat="canvas", bevel=0.07, segs=3)
+        k.bar(H, (x - w / 2, y, ROOF + 0.23), (x + w / 2, y, ROOF + 0.23), 0.04, 0.008, mat="rubber")
+
+
+def markings(k, H):
+    """Fictional only: bridge-class discs, a crew-painted name."""
+    dy = 1.56
+    base = on_glacis(dy, 0.004, -0.98)
+    k.disc(H, 0.1, base, GLACIS_N, "mark_yellow")
+    k.decal(H, "30", 0.1, on_glacis(dy, 0.0075, -0.98), GLACIS_N, "mark_black")
+    for sx in S:
+        k.decal(H, "BRAMBLE", 0.17, (sx * (UPPER_HALF + 0.0045), -1.55, 1.5), (sx, 0, 0), "mark_white")
+
+
+# ------------------------------------------------------------ turret
+
+
+TURRET_RINGS = [  # z, half width, forward reach, rearward reach (plan superellipse)
+    (1.995, 0.95, 0.93, 1.0),  # just over the ring; the low bustle overhangs the deck above it
+    (2.03, 0.985, 0.955, 1.2),
+    (2.12, 0.997, 0.96, 1.265),
+    (2.3, 0.988, 0.925, 1.285),
+    (2.44, 0.972, 0.865, 1.28),
+    (2.55, 0.952, 0.8, 1.262),
+    (2.62, 0.93, 0.745, 1.24),
+    (2.665, 0.9, 0.7, 1.21),
+    (2.69, 0.855, 0.655, 1.165),
+    (2.7, 0.8, 0.6, 1.11),
+]
+TURRET_N = 2.85
+TURRET_CY = -0.03
+ROOF_T = TURRET_RINGS[-1][0]
+
+
+def turret_wall(angle, z):
+    """Point on the turret shell at plan angle (0 = forward, +pi/2 = right) and
+    height z, with its outward plan normal."""
+    for (za, *a), (zb, *b) in zip(TURRET_RINGS, TURRET_RINGS[1:]):
+        if za <= z <= zb:
+            t = (z - za) / (zb - za)
+            hx, fr, rr = (a[i] + (b[i] - a[i]) * t for i in range(3))
+            break
+    else:
+        _, hx, fr, rr = TURRET_RINGS[-1]
+    c, s = math.cos(angle), math.sin(angle)
+    e = 2 / TURRET_N
+    x = hx * math.copysign(abs(s) ** e, s)
+    y = (fr if c > 0 else rr) * math.copysign(abs(c) ** e, c) + TURRET_CY
+    n = Vector((math.copysign(abs(s) ** (2 - e), s) / hx, math.copysign(abs(c) ** (2 - e), c) / (fr if c > 0 else rr), 0)).normalized()
+    return Vector((x, y, z)), n
+
+
+def turret(k, T):
+    rings = [C.superellipse(z, hx, f, r, TURRET_N, 96, cy=TURRET_CY) for z, hx, f, r in TURRET_RINGS]
+    k.add(T, C.bm_loft(rings), "cast", 0.0, smooth=55)
+    # casting parting line round the wall and the weld fillet at the base
+    k.add(T, C.bm_loft([C.superellipse(z, hx, f, r, TURRET_N, 96, cy=TURRET_CY) for z, hx, f, r in
+                        [(2.395, 0.984, 0.9, 1.2835), (2.405, 0.99, 0.906, 1.2895), (2.415, 0.984, 0.9, 1.2835)]]), "cast", 0.0, smooth=70)
+    k.cyl(T, 0.95, 0.06, (0, 0, RING_Z + 0.01), mat="paint", segs=72)
+    # gun opening in the front wall: a recessed cylindrical face behind the rotor shield
+    ty, tz = TRUNNION
+    pts = []
+    for deg in range(-40, 41, 5):
+        a = math.radians(deg)
+        for x in (-0.52, 0.52):
+            for R in (0.17, 0.2):
+                pts.append((x, ty + R * math.cos(a), tz + R * math.sin(a)))
+    k.hull(T, pts, mat="dark", bevel=0.0)
+    # cheek appliqué over the gunner's right front, where the casting was ground thin
+    pts = []
+    for deg in range(28, 66, 6):
+        for z in (2.08, 2.46):
+            p, n = turret_wall(math.radians(deg), z)
+            for d in (-0.005, 0.03):
+                pts.append(tuple(p + n * d))
+    k.hull(T, pts, mat="cast", bevel=0.012)
+    # pistol port plug on the left wall
+    p, n = turret_wall(math.radians(-100), 2.3)
+    k.disc(T, 0.09, tuple(p + n * 0.01), tuple(n), "cast", depth=0.05)
+    k.disc(T, 0.045, tuple(p + n * 0.04), tuple(n), "steel", depth=0.03)
+    # commander's split hatch with its ring, hinges and handles
+    hx_, hy_ = 0.32, -0.32
+    roof = ROOF_T
+    k.cyl(T, 0.3, 0.08, (hx_, hy_, roof - 0.005), mat="cast", segs=48, bevel=0.012)
+    k.ring(T, 0.29, 0.012, (hx_, hy_, roof + 0.035), mat="paint", segs=48)
+    for sy in S:
+        pts = []
+        for i in range(25):
+            a = PI * i / 24
+            for z in (roof + 0.035, roof + 0.062):
+                pts.append((hx_ + math.cos(a) * 0.262, hy_ + sy * (0.006 + math.sin(a) * 0.262), z))
+        k.hull(T, pts, mat="paint", bevel=0.006)
+        k.bar(T, (hx_ - 0.08, hy_ + sy * 0.13, roof + 0.075), (hx_ + 0.08, hy_ + sy * 0.13, roof + 0.075), 0.016, 0.016, mat="steel")
+        for x in (hx_ - 0.08, hx_ + 0.08):
+            k.box(T, (0.016, 0.016, 0.03), (x, hy_ + sy * 0.13, roof + 0.065), mat="steel", bevel=0.003)
+        k.cyl_x(T, 0.02, 0.16, (hx_, hy_ + sy * 0.25, roof + 0.05), mat="steel", segs=10)
+    # periscopes: gunner's (right, linked to the gun) and loader's (left), with guards
+    for x, y in ((0.36, 0.3), (-0.36, 0.26)):
+        k.cyl(T, 0.1, 0.04, (x, y, roof), mat="cast", segs=24, bevel=0.008)
+        k.box(T, (0.12, 0.2, 0.1), (x, y, roof + 0.07), bevel=0.012)
+        k.box(T, (0.1, 0.012, 0.05), (x, y + 0.104, roof + 0.08), mat="dark", bevel=0)
+        k.box(T, (0.16, 0.035, 0.12), (x, y + 0.15, roof + 0.07), bevel=0.008)
+        for dx in (-0.08, 0.08):
+            k.strut(T, (x + dx, y - 0.1, roof + 0.01), (x + dx, y + 0.14, roof + 0.16), 0.008, mat="paint", segs=6)
+    # ventilator dome on the bustle roof, 2 in smoke mortar, two aerial bases (No. 19 set)
+    k.cyl(T, 0.15, 0.03, (0.0, -0.78, roof), mat="cast", segs=32)
+    k.add(T, C.bm_sphere(0.12, (0.0, -0.78, roof + 0.02), (1, 1, 0.55)), "cast", 0.0)
+    for i in range(8):
+        a = 2 * PI * i / 8
+        k.box(T, (0.012, 0.035, 0.02), (math.cos(a) * 0.12, -0.78 + math.sin(a) * 0.12, roof + 0.03), rot=(0, 0, a), mat="dark", bevel=0)
+    k.cyl(T, 0.045, 0.17, (-0.6, 0.3, roof + 0.06), rot=(-0.75, 0.25, 0), mat="steel", segs=16)
+    k.cyl(T, 0.065, 0.05, (-0.6, 0.24, roof + 0.0), mat="cast", segs=20)
+    for x, y, top in ((-0.66, -0.9, 4.3), (0.7, -0.86, 3.9)):
+        k.cyl(T, 0.06, 0.12, (x, y, roof - 0.04), mat="steel", segs=16)
+        k.cyl(T, 0.035, 0.08, (x, y, roof + 0.06), mat="dark", segs=12)
+        k.strut(T, (x, y, roof + 0.09), (x, y - 0.04, top), 0.006, mat="dark", segs=6)
+    # lifting eyes
+    for sx in S:
+        p, n = turret_wall(sx * math.radians(70), 2.62)
+        k.eye(T, tuple(p + n * 0.01 + Vector((0, 0, 0.02))), "x")
+        p, n = turret_wall(sx * math.radians(150), 2.64)
+        k.eye(T, tuple(p + n * 0.01 + Vector((0, 0, 0.02))), "x")
+    # .50 cal M2 on the commander's pintle: receiver, cradle, jacketed barrel, grips, ammo box
+    px, py = 0.32, -0.62
+    k.cyl(T, 0.028, 0.3, (px, py, roof + 0.13), mat="steel", segs=12)
+    k.box(T, (0.06, 0.12, 0.06), (px, py + 0.04, roof + 0.29), mat="steel", bevel=0.006)
+    k.box(T, (0.1, 0.4, 0.13), (px, py + 0.1, roof + 0.36), mat="steel", bevel=0.01)
+    k.box(T, (0.11, 0.16, 0.03), (px, py + 0.18, roof + 0.44), mat="steel", bevel=0.006)
+    k.lathe(T, [(0, 0), (0.033, 0), (0.033, 0.3), (0.026, 0.32), (0.022, 0.32), (0.022, 1.08), (0.028, 1.1), (0.028, 1.15), (0.012, 1.15), (0, 1.12)],
+            20, loc=(px, py + 0.3, roof + 0.36), rot=(-PI / 2, 0, 0), mat="steel")
+    for i in range(6):
+        k.box(T, (0.07, 0.025, 0.01), (px, py + 0.34 + i * 0.045, roof + 0.392), mat="dark", bevel=0)
+    for dx in (-0.045, 0.045):
+        k.strut(T, (px + dx, py - 0.1, roof + 0.36), (px + dx, py - 0.2, roof + 0.3), 0.014, mat="dark", segs=8)
+    k.box(T, (0.1, 0.27, 0.18), (px + 0.14, py + 0.1, roof + 0.33), mat="paint", bevel=0.008)
+    k.box(T, (0.06, 0.02, 0.012), (px + 0.14, py + 0.1, roof + 0.428), mat="steel", bevel=0.002)
+    # British crews' stowage bin welded to the back of the bustle
+    k.box(T, (0.92, 0.3, 0.32), (0.0, -1.47, 2.33), bevel=0.012)
+    k.box(T, (0.95, 0.33, 0.025), (0.0, -1.47, 2.5), bevel=0.006)
+    for x in (-0.3, 0.3):
+        k.box(T, (0.05, 0.02, 0.07), (x, -1.625, 2.44), mat="steel", bevel=0.004)
+        k.bar(T, (x, -1.3, 2.2), (x, -1.32, 2.2), 0.04, 0.05, mat="paint")
+    for sx in S:  # fictional turret number
+        p, n = turret_wall(sx * math.radians(95), 2.22)
+        k.decal(T, "21", 0.26, tuple(p + n * 0.006), tuple(n), "mark_white")
+
+
+def gun(k, G):
+    """M34A1 combination mount on the trunnions: the wide rotor shield, the full
+    face gun shield with its barrel collar, the coaxial .30 port to the left of
+    the gun and the telescope aperture to the right, and the 75 mm M3 tube."""
+    ty, tz = TRUNNION
+
+    def arc(r, deg):
+        a = math.radians(deg)
+        return ty + r * math.cos(a), tz + r * math.sin(a)
+
+    # rotor shield (2 in): a curved casting about the trunnion axis, with cheeks
+    pts = []
+    for deg in range(-40, 43, 4):
+        for R in (0.21, 0.26):
+            y, z = arc(R, deg)
+            for x in (-0.5, 0.5):
+                pts.append((x, y, z))
+    k.hull(G, pts, mat="cast", bevel=0.025, segs=3, smooth=50)
+    for sx in S:
+        k.hull(G, [(sx * x, *arc(R, deg)) for x in (0.47, 0.53) for R in (0.08, 0.25) for deg in (-38, 40)], mat="cast", bevel=0.015)
+    # gun shield (3 in), bolted to the rotor
+    pts = []
+    for deg in range(-30, 35, 4):
+        for R in (0.26, 0.34):
+            y, z = arc(R, deg)
+            for sx in S:
+                w = 0.37 - 0.04 * (abs(deg) / 32) ** 2
+                pts.append((sx * w, y, z))
+    k.hull(G, pts, mat="cast", bevel=0.03, segs=3, smooth=40)
+    k.bolts(G, [(x, *arc(0.345, deg)) for x in (-0.33, 0.33) for deg in (-22, 0, 24)], "y", r=0.017, h=0.012, mat="cast")
+    # barrel collar standing out of the shield
+    k.lathe(G, [(0.0, 0.0), (0.125, 0.0), (0.122, 0.05), (0.105, 0.1), (0.09, 0.13), (0.0, 0.13)], 32,
+            loc=(0, ty + 0.33, tz), rot=(-PI / 2, 0, 0), mat="cast", smooth=45)
+    # coaxial .30 port left of the gun, telescope aperture right and above
+    cx, cz = -0.2, tz - 0.015
+    k.cyl_y(G, 0.045, 0.05, (cx, ty + 0.355, cz), mat="cast", segs=16, bevel=0.006)
+    k.cyl_y(G, 0.022, 0.008, (cx, ty + 0.382, cz), mat="dark", segs=12, bevel=0)
+    k.strut(G, (cx, ty + 0.37, cz), (cx, ty + 0.44, cz), 0.012, mat="dark", segs=10)
+    sx_, sz = 0.27, tz + 0.075
+    k.cyl_y(G, 0.04, 0.04, (sx_, ty + 0.345, sz), mat="cast", segs=16, bevel=0.006)
+    k.cyl_y(G, 0.022, 0.006, (sx_, ty + 0.368, sz), mat="dark", segs=12, bevel=0)
+    # lifting eyes on top of the shield
+    for x in (-0.22, 0.22):
+        k.ring(G, 0.035, 0.01, (x, *arc(0.31, 30)), rot=(0, PI / 2, 0), mat="cast")
+    # 75 mm M3: tapering tube with a slight swell at the muzzle
+    b0 = ty + 0.44
+    L = MUZZLE_Y - b0
+    prof = [(0.0, 0.0), (0.075, 0.0), (0.072, 0.3), (0.066, 0.8), (0.061, L - 0.3), (0.059, L - 0.15), (0.063, L - 0.12),
+            (0.064, L - 0.02), (0.06, L), (0.0375, L), (0.0375, L - 0.2), (0.0, L - 0.2)]
+    k.lathe(G, prof, 36, loc=(0, b0, tz), rot=(-PI / 2, 0, 0), mat="paint", smooth=40)
+    k.cyl_y(G, 0.0374, 0.004, (0, MUZZLE_Y - 0.198, tz), mat="dark", segs=20, bevel=0)
+
+
+# ------------------------------------------------------------ build
+
+
+def build(k):
+    H = "hull"
+    lower_hull(k, H)
+    upper_hull(k, H)
+    hoods(k, H)
+    front_fittings(k, H)
+    side_fittings(k, H)
+    engine_deck(k, H)
+    rear_plate(k, H)
+    stowage(k, H)
+    markings(k, H)
+
+    RG = "gear"
+    rollers = []
+    for sx in S:
+        for yb in BOGIES:
+            rollers.append(vvss_bogie(k, RG, sx, yb))
+    k.realise(RG, "running_gear", {"dirt": 0.55})
+
+    pressed_spoke_wheel(k, "roadwheel")
+    rw = k.realise("roadwheel", "roadwheel_mesh", {"dirt": 0.8})
+    vvss_sprocket(k, "sprocket")
+    sp = k.realise("sprocket", "sprocket_mesh", {"dirt": 0.6})
+    spoked_idler(k, "idler")
+    idl = k.realise("idler", "idler_mesh", {"dirt": 0.7})
+
+    circles = [(*SPROCKET, SPROCKET_R), (*IDLER, IDLER_R + LINK_HALF)] + sorted(set(rollers))
+    wheels = []
+    for yb in BOGIES:
+        for dy in (-WHEEL_DY, WHEEL_DY):
+            circles.append((yb + dy, WHEEL_Z, WHEEL_R + LINK_HALF))
+            wheels.append((rw, (yb + dy, WHEEL_Z), WHEEL_R))
+    wheels.append((sp, SPROCKET, SPROCKET_R))
+    wheels.append((idl, IDLER, IDLER_R))
+
+    k.add("link", t48_link_bm(), "rubber", 0.0)
+    link = k.realise("link", "track_link", {"dirt": 1.0})
+
+    turret(k, "turret")
+    gun(k, "gun")
+    return dict(xt=XT, trunnion=TRUNNION, muzzle=MUZZLE_Y, ring_z=RING_Z, circles=circles, wheels=wheels, link=link, pitch=PITCH)

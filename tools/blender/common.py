@@ -10,8 +10,8 @@ import math
 import os
 from collections import defaultdict
 
+import bpy  # first: the bpy wheel only exposes bmesh after it
 import bmesh
-import bpy
 from mathutils import Euler, Matrix, Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
