@@ -85,7 +85,7 @@ function stationMarkup(
       role === "gunner"
         ? `
       <div class="battle-viewport"><span class="sight" aria-hidden="true"></span></div>
-      <div class="battle-work hud-panel">${weaponStatus}<p>水平轉速 <strong data-testid="turret-yaw-rate">0.0°/s</strong> · 俯仰轉速 <strong data-testid="turret-pitch-rate">0.0°/s</strong></p><p class="note gunner-controls">按住 A／D（或方向鍵左右轉砲）擺動砲塔，方向鍵上下俯仰；約半秒加速與停止，反向先煞停再反轉。</p><p class="note">主炮就緒後，按空白鍵開火。</p></div>
+      <div class="battle-work hud-panel">${weaponStatus}<p>水平轉速 <strong data-testid="turret-yaw-rate">0.0°/s</strong> · 俯仰轉速 <strong data-testid="turret-pitch-rate">0.0°/s</strong> · 頭部 <strong data-testid="gunner-look">正前方</strong></p><p class="note gunner-controls">方向鍵左右轉砲塔、上下俯仰；約半秒加速與停止，反向先煞停再反轉。按住 A／D 轉頭觀察四周（砲塔不動），放開就回到瞄準鏡。</p><p class="note">主炮就緒後，按空白鍵開火。</p></div>
     `
         : role === "driver"
           ? `
@@ -356,6 +356,8 @@ function sightReadout(state: TankState, machineGun: boolean) {
 function bindGunnerHud(root: HTMLElement) {
   const yawRate = readout(root, "turret-yaw-rate");
   const pitchRate = readout(root, "turret-pitch-rate");
+  const look = readout(root, "gunner-look");
+  const sight = root.querySelector<HTMLElement>(".sight");
   const smoke = readout(root, "smoke-status");
   const warning = readout(root, "enemy-warning");
   const activity = readout(root, "enemy-activity");
@@ -364,6 +366,14 @@ function bindGunnerHud(root: HTMLElement) {
   return (state: TankState) => {
     yawRate.textContent = `${degrees(state.turret.yawRate)}°/s`;
     pitchRate.textContent = `${degrees(state.turret.pitchRate)}°/s`;
+    // The crosshair is the gun's: it fades while the head is turned away.
+    const turned = state.turret.look;
+    look.textContent =
+      Math.abs(turned) < 0.02
+        ? "正前方"
+        : `${turned > 0 ? "右" : "左"} ${Math.round(Math.abs((turned * 180) / Math.PI))}°`;
+    if (sight)
+      sight.style.opacity = String(Math.max(0, 1 - Math.abs(turned) / 0.12));
     smoke.textContent = sightReadout(state, false);
     const contacts = state.intel.contacts;
     const visible = contacts.filter((enemy) => enemy.visible && enemy.hp > 0);

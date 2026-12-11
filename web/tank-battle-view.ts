@@ -52,9 +52,15 @@ export const GUNNER_CAMERA = {
   offset: { forward: 0.35, up: 0.46 },
 } as const;
 
+/**
+ * Where a crew member's eye is and where it looks. `aim.look` is the
+ * gunner's head turned away from his sight: the eye stays on the gun, the
+ * view swings, and its tilt eases from the gun's elevation to level as he
+ * looks aside.
+ */
 export function battleView(
   tank: { x: number; z: number; yaw: number },
-  aim: { yaw: number; pitch: number },
+  aim: { yaw: number; pitch: number; look?: number },
   view: BattleView,
 ) {
   if (view === "driver") return driverView(tank);
@@ -65,11 +71,12 @@ export function battleView(
   const cos = Math.cos(aim.pitch),
     sin = Math.sin(aim.pitch);
   const forward = trunnion.forward + offset.forward * cos - offset.up * sin;
+  const look = aim.look ?? 0;
   return {
     x: tank.x + Math.sin(yaw) * forward,
     y: trunnion.height + offset.forward * sin + offset.up * cos,
     z: tank.z - Math.cos(yaw) * forward,
-    yaw,
-    pitch: aim.pitch,
+    yaw: yaw + look,
+    pitch: aim.pitch * Math.max(0, Math.cos(look)),
   };
 }

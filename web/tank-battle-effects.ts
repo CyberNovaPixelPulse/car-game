@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import type { TankState } from "./tank-core";
 import type { SceneQuality } from "./tank-scene-quality";
+import { BOW_MG, MG_RULES } from "./tank-settings";
+import { M1919_TRACER, M2_TRACER, TracerRounds } from "./tank-tracers";
 
 /**
  * Presentation-only battle effects in the spirit of arcade tank games:
@@ -374,6 +376,8 @@ export interface EffectAnchors {
 export class BattleEffects {
   private glow: Particles;
   private smoke: Particles;
+  /** Machine-gun rounds in flight. */
+  private rounds = new TracerRounds();
   private maps: THREE.Texture[];
   private lights: THREE.PointLight[] = [];
   private flashes: {
@@ -455,7 +459,7 @@ export class BattleEffects {
     });
     this.maps = [glowMap, smokeMap, scorchMap];
     this.rings = new Particles(96, glowMap, ATLAS.glow, "ring", true);
-    scene.add(this.rings.mesh);
+    scene.add(this.rings.mesh, this.rounds.mesh);
     // Ground decals: expanding shock rings and lingering scorch marks.
     for (let i = 0; i < 14; i++) {
       const shock = i < 5;
@@ -546,6 +550,20 @@ export class BattleEffects {
     }
     this.shots = w.shotsFired;
 
+    // M2 rounds race out from the muzzle the loader sees (the host traces
+    // them from his eye, which the barrel converges on); elsewhere they leave
+    // the cupola mount.
+    if (w.mg.shots > this.mgShots) {
+      const muzzle = anchors.mg?.muzzle.getWorldPosition(new THREE.Vector3());
+      for (const t of w.mg.tracers.filter((t) => t.id > this.mgShots))
+        this.roundFired(
+          muzzle ?? new THREE.Vector3(t.x, t.y, t.z),
+          t,
+          M2_TRACER,
+          MG_RULES.range,
+        );
+    }
+
     // The M2's own round: muzzle smoke and spent brass falling past the eye.
     if (anchors.mg && w.mg.shots > this.mgShots) {
       const muzzle = anchors.mg.muzzle.getWorldPosition(new THREE.Vector3());
@@ -593,7 +611,6 @@ export class BattleEffects {
     if (bow && bow.shots > this.bowShots) {
       for (const t of bow.tracers.filter((t) => t.id > this.bowShots)) {
         const from = new THREE.Vector3(t.x, t.y, t.z);
-        const end = new THREE.Vector3(t.endX, t.endY, t.endZ);
         this.glow.spawn({
           position: from.clone(),
           velocity: new THREE.Vector3(),
@@ -602,37 +619,7 @@ export class BattleEffects {
           from: [1, 0.85, 0.45, 1],
           to: [1, 0.4, 0.1, 0],
         });
-        if (t.hit) {
-          for (let i = 0; i < this.n(6); i++)
-            this.glow.spawn({
-              position: end.clone(),
-              velocity: new THREE.Vector3(
-                random(-1, 1),
-                random(0, 1.2),
-                random(-1, 1),
-              ).multiplyScalar(random(4, 10)),
-              life: random(0.15, 0.35),
-              size: [0.06, 0.03],
-              from: [1, 0.95, 0.7, 1],
-              to: [1, 0.5, 0.1, 0],
-              gravity: 9.8,
-              sprite: "spark",
-              stretch: 0.04,
-            });
-        } else if (end.distanceTo(from) < 89)
-          this.smoke.spawn({
-            position: end.clone(),
-            velocity: new THREE.Vector3(
-              random(-0.3, 0.3),
-              random(0.4, 1),
-              random(-0.3, 0.3),
-            ),
-            life: random(0.6, 1),
-            size: [0.3, 1.2],
-            from: [0.55, 0.47, 0.36, 0.5],
-            to: [0.65, 0.6, 0.5, 0],
-            drag: 1.5,
-          });
+        this.roundFired(from, t, M1919_TRACER, BOW_MG.range);
       }
     }
     this.bowShots = bow?.shots ?? 0;
@@ -785,10 +772,121 @@ export class BattleEffects {
     this.glow.step(dt);
     this.smoke.step(dt);
     this.rings.step(dt);
+    this.rounds.step(dt);
   }
 
-  /** Sprites are world-sized quads now; the lens no longer scales them. */
-  setLens(_camera: THREE.PerspectiveCamera, _bufferHeight: number) {}
+  /** Sprites are world-sized; only the tracer ribbons need the pixel size. */
+  setLens(camera: THREE.PerspectiveCamera, bufferHeight: number) {
+    this.rounds.setResolution(bufferHeight * camera.aspect, bufferHeight);
+  }
+
+  /** A tracer round down a hit-scan path, striking whatever ended it. */
+  private roundFired(
+    from: THREE.Vector3,
+    t: {
+      x: number;
+      y: number;
+      z: number;
+      endX: number;
+      endY: number;
+      endZ: number;
+      hit?: boolean;
+    },
+    spec: typeof M2_TRACER,
+    range: number,
+  ) {
+    const end = new THREE.Vector3(t.endX, t.endY, t.endZ);
+    const travelled = Math.hypot(t.endX - t.x, t.endY - t.y, t.endZ - t.z);
+    const strike = t.hit
+      ? "armour"
+      : t.endY < 0.15
+        ? "ground"
+        : travelled < range - 0.5
+          ? "cover"
+          : undefined;
+    const heading = end.clone().sub(from).normalize();
+    this.rounds.fire(
+      from,
+      end,
+      spec,
+      strike ? () => this.bulletStrike(end, heading, strike) : undefined,
+    );
+  }
+
+  /** Sparks off armour; a spurt of earth or masonry dust where rounds land. */
+  private bulletStrike(
+    at: THREE.Vector3,
+    heading: THREE.Vector3,
+    strike: "armour" | "ground" | "cover",
+  ) {
+    const back = heading.clone().negate();
+    if (strike !== "ground")
+      for (let i = 0; i < this.n(strike === "armour" ? 7 : 3); i++)
+        this.glow.spawn({
+          position: at.clone(),
+          velocity: back
+            .clone()
+            .multiplyScalar(random(0.4, 1))
+            .add(
+              new THREE.Vector3(random(-1, 1), random(0, 1.2), random(-1, 1)),
+            )
+            .multiplyScalar(random(4, 11)),
+          life: random(0.15, 0.35),
+          size: [0.06, 0.03],
+          from: [1, 0.95, 0.7, 1],
+          to: [1, 0.5, 0.1, 0],
+          gravity: 9.8,
+          sprite: "spark",
+          stretch: 0.04,
+        });
+    if (strike === "armour") {
+      this.glow.spawn({
+        position: at.clone(),
+        velocity: new THREE.Vector3(),
+        life: 0.05,
+        size: [0.25, 0.45],
+        from: [1, 0.9, 0.6, 0.9],
+        to: [1, 0.5, 0.15, 0],
+      });
+      return;
+    }
+    const tone = strike === "ground" ? [0.5, 0.43, 0.33] : [0.62, 0.6, 0.56];
+    this.smoke.spawn({
+      position: at.clone().setY(at.y + 0.1),
+      velocity: back
+        .clone()
+        .multiplyScalar(0.6)
+        .add(
+          new THREE.Vector3(
+            random(-0.3, 0.3),
+            random(0.6, 1.2),
+            random(-0.3, 0.3),
+          ),
+        ),
+      life: random(0.7, 1.2),
+      size: [0.25, random(1, 1.5)],
+      from: [tone[0], tone[1], tone[2], 0.55],
+      to: [tone[0] + 0.12, tone[1] + 0.12, tone[2] + 0.12, 0],
+      drag: 1.6,
+    });
+    for (let i = 0; i < this.n(4); i++) {
+      const shade =
+        strike === "ground" ? random(0.14, 0.26) : random(0.3, 0.42);
+      this.smoke.spawn({
+        sprite: "dirt",
+        position: at.clone(),
+        velocity: back
+          .clone()
+          .multiplyScalar(random(0.5, 1.5))
+          .add(new THREE.Vector3(random(-1, 1), random(2.5, 5), random(-1, 1))),
+        life: random(0.45, 0.8),
+        size: [random(0.07, 0.13), random(0.05, 0.1)],
+        from: [shade, shade * 0.9, shade * 0.75, 0.95],
+        to: [shade, shade * 0.9, shade * 0.75, 0],
+        gravity: 9.8,
+      });
+    }
+  }
 
   /** Barrel slides back into the mantlet, then runs out. Call after aim is posed. */
   recoilBarrel(elevation: THREE.Object3D) {
@@ -1513,6 +1611,7 @@ export class BattleEffects {
   }
 
   private reset() {
+    this.rounds.clear();
     this.glow.clear();
     this.smoke.clear();
     this.rings.clear();
@@ -1545,6 +1644,7 @@ export class BattleEffects {
     this.glow.dispose();
     this.smoke.dispose();
     this.rings.dispose();
+    this.rounds.dispose();
     for (const mesh of this.decalPool) {
       mesh.geometry.dispose();
       mesh.material.dispose();

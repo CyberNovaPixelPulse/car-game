@@ -31,6 +31,11 @@ export const AIMING = {
   maxPitchRate: 0.5,
   minPitch: -0.18,
   maxPitch: 0.5,
+  /** Gunner's head (A/D): turns the view only, never the turret. Radians. */
+  lookMax: 1.75,
+  lookRate: 1.9,
+  /** Released, the head swings back to the sight. Radians per second. */
+  lookReturn: 2.8,
 } as const;
 export const MG_AIMING = {
   yawSpeed: 0.8,

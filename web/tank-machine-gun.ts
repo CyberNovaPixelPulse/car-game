@@ -71,6 +71,7 @@ export function stepMachineGun(
       endY: from[1] + (to[1] - from[1]) * nearest,
       endZ: from[2] + (to[2] - from[2]) * nearest,
       until: now + 0.08,
+      hit: !!target,
     });
   }
   if (mg.heat >= 1 - 1e-8) {

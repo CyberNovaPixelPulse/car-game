@@ -128,6 +128,8 @@ export interface WeaponState {
       endY: number;
       endZ: number;
       until: number;
+      /** The round struck a hostile tank. Optional for older snapshots. */
+      hit?: boolean;
     }[];
   };
   /** Driver's bow gun. Optional for snapshots that predate it. */
@@ -470,10 +472,12 @@ export function validWeapon(w: WeaponState | undefined): w is WeaponState {
     w.mg.heat >= 0 &&
     w.mg.heat <= 1 &&
     Array.isArray(w.mg.tracers) &&
-    w.mg.tracers.every((t) =>
-      [t.id, t.x, t.y, t.z, t.endX, t.endY, t.endZ, t.until].every(
-        Number.isFinite,
-      ),
+    w.mg.tracers.every(
+      (t) =>
+        [t.id, t.x, t.y, t.z, t.endX, t.endY, t.endZ, t.until].every(
+          Number.isFinite,
+        ) &&
+        (t.hit === undefined || typeof t.hit === "boolean"),
     ) &&
     ["he", "ap", "smoke"].includes(w.selectedShell) &&
     (w.chamberShell === null ||

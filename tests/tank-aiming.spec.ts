@@ -138,11 +138,15 @@ test("長按不依賴重複事件，反向先煞停再反轉，其他職位不�
     await expect(rate).toHaveText("-48.7°/s");
     await crew.gunner.keyboard.up("ArrowLeft");
     await expect(rate).toHaveText("0.0°/s");
+    // D turns the gunner's head to look around; the turret stays put.
     await crew.gunner.keyboard.down("d");
     await crew.gunner.mouse.move(200, 200);
     await crew.gunner.mouse.move(800, 500);
+    await expect(crew.gunner.getByTestId("gunner-look")).toContainText("右");
+    await expect(rate).toHaveText("0.0°/s");
     await crew.gunner.keyboard.up("d");
     await expect(rate).toHaveText("0.0°/s");
+    await expect(crew.gunner.getByTestId("gunner-look")).toHaveText("正前方");
   } finally {
     await crew.close();
   }

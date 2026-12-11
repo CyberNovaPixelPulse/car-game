@@ -7,7 +7,9 @@ const evidence =
 async function fullBattle(page: Page, view: string) {
   const scene = page.getByRole("img", { name: view, exact: true });
   if (view === "主炮戰場視野")
-    await expect(page.getByText("按住 A／D", { exact: false })).toBeVisible();
+    await expect(
+      page.getByText("按住 A／D 轉頭觀察四周", { exact: false }),
+    ).toBeVisible();
   await expect(scene).toBeInViewport({ ratio: 1 });
   // The visible render surface itself reaches every page edge; armour is real 3D.
   const size = page.viewportSize()!;

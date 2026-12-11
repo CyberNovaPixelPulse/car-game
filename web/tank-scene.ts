@@ -57,7 +57,6 @@ export class TankScene {
   private targetMeshes = new Map<number, THREE.Group>();
   private enemyModels = new Map<number, VehicleModel>();
   private shells!: ShellFlights;
-  private mgTracers = new Map<number, THREE.Line>();
   private lensSize = new THREE.Vector2();
   /** Instruments, levers and pedals under the driver's slit. */
   private cockpit?: DriverCockpit;
@@ -359,7 +358,6 @@ export class TankScene {
         FIRING_FEEDBACK.machineGun,
       );
     this.smoke.render(state.weapon.smoke, state.time);
-    this.renderEffects(state);
     this.effects.update(state, {
       playerMuzzle: this.player.muzzle,
       enemyMuzzle: (id) => this.enemyModels.get(id)?.muzzle,
@@ -375,40 +373,6 @@ export class TankScene {
     );
     this.renderer.render(this.scene, this.camera);
     this.cockpit?.render(this.renderer, this.camera);
-  }
-  private renderEffects(state: TankState) {
-    for (const [id, line] of this.mgTracers) {
-      if (
-        !state.weapon.mg.tracers.some((t) => t.id === id) &&
-        !(state.weapon.bow?.tracers ?? []).some((t) => t.id + 1e6 === id)
-      ) {
-        this.scene.remove(line);
-        line.geometry.dispose();
-        (line.material as THREE.Material).dispose();
-        this.mgTracers.delete(id);
-      }
-    }
-    // Bow-gun tracers share the drawing path; their ids live above 1e6.
-    const tracers = [
-      ...state.weapon.mg.tracers,
-      ...(state.weapon.bow?.tracers ?? []).map((t) => ({
-        ...t,
-        id: t.id + 1e6,
-      })),
-    ];
-    for (const t of tracers) {
-      if (this.mgTracers.has(t.id)) continue;
-      const line = new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(t.x, t.y - 0.05, t.z),
-          new THREE.Vector3(t.endX, t.endY, t.endZ),
-        ]),
-        new THREE.LineBasicMaterial({ color: 0xffd491 }),
-      );
-      this.scene.add(line);
-      this.mgTracers.set(t.id, line);
-    }
-    // Shells in flight are ShellFlights; impacts are BattleEffects.
   }
   dispose() {
     if (this.disposed) return;
@@ -435,10 +399,6 @@ export class TankScene {
     this.enemyModels.clear();
     this.targetMeshes.clear();
     disposeArt(this.scene);
-    for (const line of this.mgTracers.values()) {
-      line.geometry.dispose();
-      (line.material as THREE.Material).dispose();
-    }
     this.renderer?.dispose();
     this.renderer?.forceContextLoss();
   }

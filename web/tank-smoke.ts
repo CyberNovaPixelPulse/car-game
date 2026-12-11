@@ -36,7 +36,7 @@ export function smokeBlocks(
 export function smokeSight(
   clouds: readonly SmokeCloud[],
   tank: { x: number; z: number; yaw: number },
-  aim: { yaw: number; pitch: number },
+  aim: { yaw: number; pitch: number; look?: number },
   machineGun: boolean,
   now: number,
 ) {
@@ -44,9 +44,9 @@ export function smokeSight(
   const heading = view.yaw;
   const eye = [view.x, view.y, view.z];
   const end = [
-    eye[0] + Math.sin(heading) * Math.cos(aim.pitch) * 80,
-    eye[1] + Math.sin(aim.pitch) * 80,
-    eye[2] - Math.cos(heading) * Math.cos(aim.pitch) * 80,
+    eye[0] + Math.sin(heading) * Math.cos(view.pitch) * 80,
+    eye[1] + Math.sin(view.pitch) * 80,
+    eye[2] - Math.cos(heading) * Math.cos(view.pitch) * 80,
   ];
   return { eye, obscured: smokeBlocks(clouds, eye, end, now) };
 }

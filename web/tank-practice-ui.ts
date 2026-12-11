@@ -60,8 +60,8 @@ function practiceHint(state: TankState, role: CrewRole) {
     return "按住 W／S 前進與倒車，A／D 轉向。停穩可讓 AI 裝填手維修；準備好再開始交戰。";
   if (role === "gunner")
     return w.chamber === "loaded"
-      ? "按住 A／D 擺動砲塔、方向鍵上下俯仰（方向鍵也能轉砲），放開約半秒停下；空白鍵射擊。AI 裝填手會處理下一發。"
-      : "按住 A／D 擺動砲塔、方向鍵上下俯仰（方向鍵也能轉砲）；等待 AI 裝填手供彈。可指定下一發彈種。";
+      ? "方向鍵左右轉砲塔、上下俯仰，放開約半秒停下；按住 A／D 轉頭觀察（砲塔不動）；空白鍵射擊。AI 裝填手會處理下一發。"
+      : "方向鍵左右轉砲塔、上下俯仰；按住 A／D 轉頭觀察（砲塔不動）。等待 AI 裝填手供彈，可指定下一發彈種。";
   if (state.time < w.stunnedUntil)
     return "剛才站立時被退殼擊中，暈眩五秒。下次聽到開火提醒，按住 C 蹲下避殼。";
   if (w.chamber === "ejecting")
