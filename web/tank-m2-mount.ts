@@ -402,21 +402,33 @@ export class M2Mount {
     );
   }
 
-  /** His left hand to `hand` in the camera's frame; none hides the arm. */
+  /**
+   * His left hand to `hand` (the knob, the belt's round or the spade grip) in
+   * the camera's frame; none hides the arm. Fingers hook round what they
+   * hold, palm forward, and close into a grip as the hand nears the spade.
+   */
   private poseArm(hand?: THREE.Vector3) {
     if (!hand) {
       this.arm.visible = false;
       return;
     }
-    // Fingers hooked round the front of the knob or the round, palm forward.
-    hand.add(new THREE.Vector3(-0.02, 0.004, 0.03));
     this.arm.visible = true;
     this.arm.shoulder.set(-0.22, -0.34, 0.14);
-    this.arm.reach(
-      hand,
-      new THREE.Vector3(1, 0.15, -0.35).normalize(),
-      new THREE.Vector3(0.25, 0, -1).normalize(),
+    const fingers = new THREE.Vector3(1, 0.15, -0.35).normalize();
+    const palm = new THREE.Vector3(0.25, 0, -1).normalize();
+    const toGrip = THREE.MathUtils.clamp(
+      1 - hand.distanceTo(GRIP) / 0.25,
+      0,
+      1,
     );
+    this.arm.shape("hook", "grip", toGrip);
+    if (this.arm.modelled) this.arm.hold(hand, fingers, palm, "hook");
+    else
+      this.arm.reach(
+        hand.add(new THREE.Vector3(-0.02, 0.004, 0.03)),
+        fingers,
+        palm,
+      );
   }
 
   /**

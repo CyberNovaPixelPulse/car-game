@@ -92,19 +92,59 @@ export class LoaderHands {
     this.arms[1].shoulder.set(eye.x + 0.2, eye.y - drop, eye.z + 0.02);
 
     const axis = this.b.set(0, 0, -1).transformDirection(round.matrixWorld);
-    // Left hand cradles the case from below; it lets go for the final ram.
-    const leftGrip = round.localToWorld(new THREE.Vector3(-0.02, -0.06, 0.04));
-    const leftRest = new THREE.Vector3(0.3, 1.15, 0.35);
-    const left = leftGrip.lerp(leftRest, ram);
-    this.arms[0].reach(
-      left,
-      new THREE.Vector3().copy(axis).lerp(UP, 0.2).normalize(),
-      UP,
-    );
-    // Right hand grips the base, then becomes a fist driving it forward.
-    const right = round.localToWorld(new THREE.Vector3(0.0, 0.0, 0.345));
-    if (ram > 0) right.addScaledVector(axis, -0.02 * ram);
-    this.arms[1].reach(right, UP, axis);
+    const [left, right] = this.arms;
+    if (left.modelled) {
+      // Left hand under the case, fingers wrapped up round its far side;
+      // it lets go and drops away for the final ram.
+      const across = new THREE.Vector3(1, 0, 0).transformDirection(
+        round.matrixWorld,
+      );
+      const under = new THREE.Vector3(0, 1, 0).transformDirection(
+        round.matrixWorld,
+      );
+      left.hold(
+        round.localToWorld(new THREE.Vector3(0, 0, 0.13)),
+        across,
+        under,
+        "cradle",
+      );
+      if (ram > 0) {
+        const wrist = left.hand.position.clone();
+        left.reach(
+          wrist.lerp(new THREE.Vector3(0.3, 1.15, 0.35), ram),
+          across,
+          under,
+        );
+      }
+      left.shape("cradle", "relaxed", ram);
+    } else {
+      // Left hand cradles the case from below; it lets go for the final ram.
+      const leftGrip = round.localToWorld(
+        new THREE.Vector3(-0.02, -0.06, 0.04),
+      );
+      const leftRest = new THREE.Vector3(0.3, 1.15, 0.35);
+      left.reach(
+        leftGrip.lerp(leftRest, ram),
+        new THREE.Vector3().copy(axis).lerp(UP, 0.2).normalize(),
+        UP,
+      );
+    }
+    // Right hand on the base, fingers hooked over its rim, then a fist
+    // driving it forward.
+    if (right.modelled) {
+      // The crook of the fingers on the top of the rim, palm on the base.
+      const up = new THREE.Vector3(0, 1, 0).transformDirection(
+        round.matrixWorld,
+      );
+      const rim = round.localToWorld(new THREE.Vector3(0, 0.043, 0.338));
+      if (ram > 0) rim.addScaledVector(axis, -0.02 * ram);
+      right.hold(rim, up, axis, "hook");
+    } else {
+      const base = round.localToWorld(new THREE.Vector3(0.0, 0.0, 0.345));
+      if (ram > 0) base.addScaledVector(axis, -0.02 * ram);
+      right.reach(base, UP, axis);
+    }
+    right.shape("hook", "fist", ram);
     return round;
   }
 

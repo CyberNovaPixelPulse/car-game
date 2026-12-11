@@ -242,20 +242,36 @@ def glove_volume():
     bm.from_mesh(me)
     bpy.data.meshes.remove(me)
     for f in FINGERS:
-        j, _ = finger_joints(f)
+        j, d = finger_joints(f)
         capsule(bm, (j[0][0] * 0.55, 0.02, 0.004), j[0] + (0, 0, 0.001), 0.0118)
-        # Puffy leather over the knuckles.
+        spin = Matrix.Rotation(-math.radians(f["splay"]), 4, "Z")
         for k, r in enumerate(f["radii"]):
-            capsule(bm, j[k], j[k + 1], r)
-        for k in (1, 2):
-            ellipsoid(bm, j[k] + (0, 0, 0.0012), (f["radii"][k] * 1.05, f["radii"][k] * 0.9, f["radii"][k] * 1.02))
+            # Each phalanx a little wider than deep, full in the middle, with
+            # its pad on the palm side, rather than a tube.
+            length = f["lengths"][k]
+            mid = (j[k] + j[k + 1]) / 2
+            at = Matrix.Translation(Vector(mid.tolist())) @ spin
+            bmesh.ops.create_uvsphere(bm, u_segments=20, v_segments=12, radius=1.0,
+                                      matrix=at @ Matrix.Diagonal((r * 1.12, length * 0.62, r * 0.9, 1)))
+            pad = at @ Matrix.Translation((0, length * 0.05, -r * 0.32))
+            bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1.0,
+                                      matrix=pad @ Matrix.Diagonal((r * 0.95, length * 0.42, r * 0.72, 1)))
+            # Knuckles stand proud on the back.
+            bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=r * (1.06 if k else 1.16),
+                                      matrix=Matrix.Translation(Vector((j[k] + (0, 0, 0.0012)).tolist())))
+        # The tip rounds off under the nail.
+        bmesh.ops.create_uvsphere(bm, u_segments=16, v_segments=10, radius=1.0,
+                                  matrix=Matrix.Translation(Vector((j[3] - d * f["radii"][2] * 0.35).tolist()))
+                                  @ Matrix.Diagonal((f["radii"][2] * 1.02, f["radii"][2], f["radii"][2] * 0.86, 1)))
     t, _ = thumb_joints()
     capsule(bm, t[0], t[1], THUMB["radii"][0])
     capsule(bm, t[1], t[2], THUMB["radii"][1])
     capsule(bm, t[2], t[3], THUMB["radii"][2])
     # Ball of the thumb and the heel of the hand.
-    ellipsoid(bm, (-0.025, 0.03, -0.007), (0.019, 0.03, 0.016))
-    ellipsoid(bm, (0.029, 0.038, -0.005), (0.014, 0.034, 0.013))
+    ellipsoid(bm, (-0.026, 0.032, -0.009), (0.021, 0.032, 0.018))
+    ellipsoid(bm, (0.029, 0.04, -0.007), (0.015, 0.035, 0.014))
+    # The back of the hand swells over the metacarpals.
+    ellipsoid(bm, (0.0, 0.055, 0.006), (0.038, 0.04, 0.011))
     # Wrist and the flared, welted cuff the jacket's knit cuff tucks into.
     rings = []
     for y, rx, rz in ((0.022, 0.034, 0.025), (0.0, 0.036, 0.028), (-0.02, 0.04, 0.032),
@@ -342,44 +358,82 @@ def sleeve_rings(length, profile, folds, around=40, steps=48):
     return rings
 
 
+def gauss(x, centre, width):
+    return math.exp(-(((x - centre) / width) ** 2))
+
+
+def toward(a, centre, width):
+    """How much of a ring angle faces `centre` (radians), on a smooth fall-off."""
+    d = math.atan2(math.sin(a - centre), math.cos(a - centre))
+    return math.exp(-((d / width) ** 2))
+
+
+FRONT, BACK, OUT = -PI / 2, PI / 2, 0.0  # -Z faces the inside of the elbow
+
+
+def upper_arm(t, a):
+    """Upper-arm sleeve radius at t (shoulder 0 to elbow 1), ring angle a:
+    the deltoid capping the shoulder, the biceps swelling in front, the
+    triceps behind, narrowing to the elbow; the cloth eases over them."""
+    base = 0.058 - 0.008 * t
+    muscle = (0.2 * gauss(t, 0.1, 0.17) * (0.75 + 0.25 * math.cos(a) ** 2)  # deltoid
+              + 0.19 * gauss(t, 0.56, 0.2) * toward(a, FRONT, 0.95)  # biceps
+              + 0.14 * gauss(t, 0.42, 0.24) * toward(a, BACK, 1.05)  # triceps
+              - 0.05 * gauss(t, 0.9, 0.07))  # above the elbow
+    return base * (1 + muscle)
+
+
+def forearm(t, a):
+    """Forearm sleeve radius: thick with the muscle bellies below the elbow,
+    tapering hard to a flatter wrist."""
+    base = 0.034 + 0.016 * (1 - min(t, 1.0)) ** 1.35
+    muscle = (0.16 * gauss(t, 0.2, 0.17) * toward(a, OUT, 1.0)  # brachioradialis
+              + 0.12 * gauss(t, 0.24, 0.2) * toward(a, FRONT, 1.1)  # flexors
+              + 0.08 * gauss(t, 0.3, 0.2) * toward(a, BACK, 1.0))  # extensors
+    flat = 1 + 0.12 * t * (math.cos(a) ** 2 - math.sin(a) ** 2)
+    # Its elbow end tucks inside the upper sleeve's rounded end.
+    tuck = 0.84 + 0.16 * min(1.0, t / 0.12) ** 0.7
+    return base * (1 + muscle) * flat * tuck
+
+
 def build_sleeves():
     def creases(t, a, centre, width, count, depth):
         # Folds bunch on the inside of the elbow (-Z, a = -pi/2).
-        inside = max(0.0, -math.sin(a)) ** 1.5
-        band = math.exp(-(((t - centre) / width) ** 2))
-        return depth * band * (0.4 + 0.6 * inside) * math.sin(count * PI * (t - centre) / width + 1.3 * math.cos(a))
-
-    def upper_profile(t):
-        return 0.066 - 0.011 * t, 0.061 - 0.01 * t
-
-    def upper_folds(t, a):
-        return creases(t, a, 0.88, 0.09, 3, 0.05) + 0.012 * math.sin(5 * a + 9 * t)
+        inside = toward(a, FRONT, 1.0)
+        band = gauss(t, centre, width)
+        return depth * band * (0.35 + 0.65 * inside) * math.sin(count * PI * (t - centre) / width + 1.3 * math.cos(a))
 
     cuff = 1 - 0.058 / FORE  # where the knit cuff starts
 
-    def fore_profile(t):
-        if t < cuff:
-            return 0.052 - 0.011 * t / cuff, 0.047 - 0.01 * t / cuff
-        u = (t - cuff) / (1 - cuff)
-        # The knit cuff hugs the wrist, inside the glove's cuff.
-        return 0.036 - 0.004 * u, 0.031 - 0.004 * u
+    def upper_ring(t, a):
+        folds = creases(t, a, 0.9, 0.08, 3, 0.04) + 0.01 * math.sin(5 * a + 9 * t)
+        return upper_arm(t, a) * (1 + folds)
 
-    def fore_folds(t, a):
+    def fore_ring(t, a):
         if t >= cuff:
-            return 0.035 * max(0.0, math.cos(26 * a)) ** 2  # knit rib
-        return creases(t, a, 0.1, 0.1, 3, 0.05) + creases(t, a, cuff - 0.04, 0.05, 2, 0.06) + 0.01 * math.sin(4 * a + 11 * t)
+            u = (t - cuff) / (1 - cuff)
+            # The knit cuff hugs the wrist, inside the glove's cuff, ribbed.
+            rib = 0.035 * max(0.0, math.cos(26 * a)) ** 2
+            return (0.034 - 0.004 * u) * (1 + rib) * (1 + 0.08 * (math.cos(a) ** 2 - math.sin(a) ** 2))
+        folds = (creases(t, a, 0.08, 0.09, 3, 0.04) + creases(t, a, cuff - 0.05, 0.05, 2, 0.05)
+                 + 0.008 * math.sin(4 * a + 11 * t))
+        return forearm(t / cuff * 0.97, a) * (1 + folds)
 
     out = []
-    for name, length, profile, folds in (("sleeve_upper", UPPER, upper_profile, upper_folds),
-                                         ("sleeve_fore", FORE, fore_profile, fore_folds)):
-        rings = sleeve_rings(length, profile, folds)
+    around, steps = 48, 56
+    for name, length, ring in (("sleeve_upper", UPPER, upper_ring), ("sleeve_fore", FORE, fore_ring)):
+        rings = []
+        for i in range(steps + 1):
+            t = i / steps
+            rings.append([(ring(t, a) * math.cos(a), length * t, ring(t, a) * math.sin(a))
+                          for a in (2 * PI * k / around for k in range(around))])
         if name == "sleeve_upper":
             # The elbow end rounds over, so the joint never opens up.
-            rx, rz = profile(1.0)
-            for k in range(1, 6):
-                a = k / 6 * PI / 2
-                rings.append([(rx * math.cos(a) * math.cos(2 * PI * i / 40), length + 0.045 * math.sin(a),
-                               rz * math.cos(a) * math.sin(2 * PI * i / 40)) for i in range(40)])
+            for k in range(1, 7):
+                f = k / 7 * PI / 2
+                rings.append([(upper_arm(1.0, a) * math.cos(f) * math.cos(a), length + 0.044 * math.sin(f),
+                               upper_arm(1.0, a) * math.cos(f) * math.sin(a))
+                              for a in (2 * PI * i / around for i in range(around))])
         bm = C.bm_loft(rings)
         bm.transform(G2B)
         me = bpy.data.meshes.new(name)
