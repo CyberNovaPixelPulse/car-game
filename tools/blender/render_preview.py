@@ -2,7 +2,8 @@
 exported path exactly as the game does it.
 
 Blender --background --factory-startup --python tools/blender/render_preview.py -- \
-    --glb public/art/vehicles/sherman.glb --out /tmp/review [--samples 96]
+    --glb public/art/vehicles/sherman.glb --out /tmp/review [--samples 96] [--res 1600x900] \
+    [--views front34,rear34,side,closeup,top,front,turret,bogie,mantlet,deck,sideL]
 """
 
 import math
@@ -45,21 +46,13 @@ def lay_tracks(root, link):
     link.hide_render = True
 
 
-def main():
-    argv = sys.argv[sys.argv.index("--") + 1:]
-    args = dict(zip(argv[::2], argv[1::2]))
-    glb, out = os.path.abspath(args["--glb"]), os.path.abspath(args["--out"])
-    os.makedirs(out, exist_ok=True)
-    C.reset_scene()
-    bpy.ops.import_scene.gltf(filepath=glb)
-    root = next(o for o in bpy.data.objects if "track_path" in o.keys())
-    link = next(o for o in bpy.data.objects if o.name.startswith("track_link"))
-    lay_tracks(root, link)
-
+def stage(samples=96, res="1600x900"):
+    """Sky, sun, muddy ground plane and a camera; returns the camera."""
     scene = bpy.context.scene
-    C.use_gpu(scene, int(args.get("--samples", 96)))
+    C.use_gpu(scene, samples)
     scene.cycles.use_denoising = True
-    scene.render.resolution_x, scene.render.resolution_y = 1600, 900
+    width, height = (int(v) for v in res.split("x"))
+    scene.render.resolution_x, scene.render.resolution_y = width, height
     scene.view_settings.view_transform = "AgX"
     world = bpy.data.worlds.new("sky")
     scene.world = world
@@ -104,11 +97,23 @@ def main():
     scene.collection.objects.link(cam)
     scene.camera = cam
     cam.data.lens = 50
-    # (name, azimuth deg from front, elevation deg, distance, target z)
-    views = [("front34", 35, 12, 11.5, 1.2), ("rear34", 215, 16, 11.5, 1.2), ("side", 90, 4, 12.5, 1.1), ("closeup", 20, 24, 6.2, 1.6)]
-    for name, az, el, dist, tz in views:
+    return cam
+
+
+# (name, azimuth deg from front, elevation deg, distance, target z, lens mm)
+VIEWS = [("front34", 35, 12, 11.5, 1.2, 50), ("rear34", 215, 16, 11.5, 1.2, 50), ("side", 90, 4, 12.5, 1.1, 50),
+         ("closeup", 20, 24, 6.2, 1.6, 50), ("top", 30, 62, 10.5, 1.0, 50), ("front", 0, 6, 10.5, 1.2, 50),
+         ("turret", 330, 28, 5.0, 2.3, 50), ("bogie", 75, 6, 4.2, 0.6, 50), ("mantlet", 15, 8, 3.4, 2.25, 50),
+         ("deck", 160, 40, 5.5, 1.9, 50), ("sideL", 270, 4, 12.5, 1.1, 50)]
+
+
+def shoot(cam, out, wanted=None):
+    scene = bpy.context.scene
+    views = [v for v in VIEWS if not wanted or v[0] in wanted.split(",")]
+    for name, az, el, dist, tz, lens in views:
         a, e = math.radians(az), math.radians(el)
         target = (0, 0, tz)
+        cam.data.lens = lens
         cam.location = (math.sin(a) * math.cos(e) * dist, math.cos(a) * math.cos(e) * dist, tz + math.sin(e) * dist)
         d = [target[i] - cam.location[i] for i in range(3)]
         cam.rotation_euler = (math.atan2(math.hypot(d[0], d[1]), -d[2]), 0, math.atan2(d[1], d[0]) - math.pi / 2)
@@ -117,4 +122,22 @@ def main():
         print(f"[tank-art] rendered {scene.render.filepath}")
 
 
-main()
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:]
+    args = dict(zip(argv[::2], argv[1::2]))
+    glb, out = os.path.abspath(args["--glb"]), os.path.abspath(args["--out"])
+    os.makedirs(out, exist_ok=True)
+    C.reset_scene()
+    bpy.ops.import_scene.gltf(filepath=glb)
+    root = next(o for o in bpy.data.objects if "track_path" in o.keys())
+    link = next(o for o in bpy.data.objects if o.name.startswith("track_link"))
+    lay_tracks(root, link)
+    for ob in bpy.data.objects:  # the review shows the close-range meshes only
+        if ob.name.endswith("_lod1"):
+            ob.hide_render = True
+    cam = stage(int(args.get("--samples", 96)), args.get("--res", "1600x900"))
+    shoot(cam, out, args.get("--views"))
+
+
+if __name__ == "__main__":
+    main()

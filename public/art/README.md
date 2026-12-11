@@ -1,6 +1,6 @@
 # Exterior art sources
 
-The battlefield scenery is an original map built by our own Blender scripts (see **Map** below); the older primitive scenery in `web/tank-environment-procedural.ts` remains as the fallback and for software (CPU) WebGL. The three tanks are original models built by our own Blender scripts, not downloaded models (see **Vehicles** below). The older primitive tanks in `web/tank-vehicle-procedural.ts` remain only as a fallback if a model fails to load. Dimensions are visually proportioned for game authority bounds, not a museum-quality measurement survey. No national insignia or claimed real unit identity. Tank markings are fictional turret numbers (21, 524, 317), a crew-painted name (BRAMBLE) and generic bridge-class discs. This compressed Caen-area battlefield is not an exact historical engagement.
+The battlefield scenery is an original map built by our own Blender scripts (see **Map** below); the older primitive scenery in `web/tank-environment-procedural.ts` remains as the fallback and for software (CPU) WebGL. The three tanks are original models built by our own Blender scripts, not downloaded models (see **Vehicles** below). The older primitive tanks in `web/tank-vehicle-procedural.ts` remain only as a fallback if a model fails to load. Main dimensions follow published figures (see **Vehicles**); detail is a game model, not a museum-quality measurement survey. No national insignia or claimed real unit identity. Tank markings are fictional turret numbers (21, 524, 317), a crew-painted name (BRAMBLE) and generic bridge-class discs. This compressed Caen-area battlefield is not an exact historical engagement.
 
 Local texture assets from [Poly Haven](https://polyhaven.com/license), CC0-1.0. No paid APIs or runtime provider requests. `asset-manifest.json` retains each author, exact official asset/map URLs, color space, original checksums and the shipping SHA256 after embedding source metadata. Normal maps use OpenGL +Y; only diffuse maps use sRGB. Green Metal Rust is shared with the loader interior at `public/assets/interior/`, with no second copy under `art/metal`. Embedded provenance changes container metadata but not texture pixels.
 
@@ -23,7 +23,11 @@ The visible solid stone cover occupies the original authoritative cover boxes. L
 `vehicles/{sherman,panzer,tiger}.glb` are generated, not hand-edited. `npm run art:tanks` runs `tools/blender/build_all.sh`, which:
 
 1. Fetches and checksums the source textures listed in `tools/blender/sources/manifest.tsv`.
-2. Runs Blender 5.4 in the background on `tools/blender/build_tank.py`.
+2. Runs Blender 5.4 in the background on `tools/blender/build_tank.py`, or, without a Blender install, the same script on the `bpy` 5.3 wheel (`pip install bpy==5.3.1`, Python 3.13). A bake takes about 40 minutes on two CPU cores.
+
+`tools/blender/preview_model.py` renders review stills straight from the parametric build without the bake (about a minute per view on a CPU), including the gunner's camera with `--gunner 0.35,0.46 --elevate 20`.
+
+The Sherman (`tools/blender/sherman.py`) is an M4A4 / Sherman V as fielded in Normandy, with its main dimensions taken from Hunnicutt's tables (via [afvdatabase.com](https://afvdatabase.com/usa/m4sherman.html)): 6.06 m hull, 2.62 m width, 2.74 m over the hatch, 2.11 m track centres, 0.43 m ground clearance, 2.24 m fire height, bogie centres 1.62 m apart, 83 T48 shoes per track and a 13-tooth sprocket. The 75 mm gun M3 is 3.007 m from muzzle to the rear face of the breech ([gun data](https://www.theshermantank.com/wp-content/uploads/M3-gun-Data.pdf)), which puts its muzzle at the front of the hull. Fit: direct-vision hoods, one-piece cast differential housing, heavy-duty VVSS bogies with trailing return rollers and pressed-spoke wheels, D50878 low-bustle turret with pistol port, cheek appliqué and split commander's hatch, M34A1 mount (telescope right of the gun, coaxial MG left), sponson appliqué plates, the M4A4 radiator bulge and square air cleaners, British stowage bins, plain olive drab. The side-view layout follows the M4A4 cutaway drawing on Wikimedia Commons (`M4A4_cutaway.svg`, an M4-proportioned drawing re-spaced to the M4A4 bogies): hull roof 1.86 m with the turret 0.82 m above it, a turret roof only about 1.2 m long between the steep front slope and the chamfered bustle, sprocket and idler centres 0.77 m and 0.70 m up so the track outline is a trapezoid, 0.84 m between the wheels of a bogie, a gently sloped rear deck over an angled lower rear plate, the bow gun under the co-driver's hood and the .50 cal cocked up on a short pintle behind the commander's hatch as in the official M4A4 photographs. The Panzer IV's L/48 and the Tiger's L/56 are sized to their published overall lengths (7.02 m and 8.45 m), and the Tiger carries the low 1944 cupola.
 
 Each model:
 
@@ -42,6 +46,16 @@ Bake inputs are not shipped; they are only Blender inputs. All are [Poly Haven](
 - Amal Kumar: [Rusty Painted Metal](https://polyhaven.com/a/rusty_painted_metal): rust streaks and bare steel.
 
 The SHA-256 of each file is in `manifest.tsv`. Only the photographs' luminance and the rust tones reach the bake; paint colours are our own.
+
+## Ammunition, turret interior and effects
+
+`ammo/shells.glb` comes from `tools/blender/ammo.py` (`python3 tools/blender/ammo.py`): the 75 mm M61 APC-T, M48 HE and M64 WP rounds in the M18 (75 x 350R) brass case, the spent case, and the flying projectiles including the German 7.5 cm and 8.8 cm Pzgr.39, modelled at their real sizes with plain PBR materials (axis along -Z, nose first). `web/tank-ammo-art.ts` loads it once for every scene.
+
+`interior/sherman_turret.glb` comes from `tools/blender/interior.py`: the loader's station inside the M4A4 turret at true scale, mirrored so the loader stays on the right of the gun, baked to a 2K atlas with ambient occlusion multiplied into the base colour. Nodes `recoil`, `breech_block`, `rack_slot_N`, `rack_take`, `floor_case_N` and `lamp` drive `web/tank-interior-scene.ts`; `--preview out.png --ghosts 1` renders the game's camera view with the loader's round path drawn in.
+
+`fx/glow.png` and `fx/smoke.png` come from `tools/fx/make_fx_textures.py` (numpy, no inputs): a 64-frame fireball flipbook, flame-petal flashes, glow, shock ring and spark streak (additive RGB), ray-marched lit smoke puffs and earth clods (straight alpha). Their cell layout is mirrored in `SPRITES` in `web/tank-battle-effects.ts`.
+
+`weapons/m2hb.glb` comes from `tools/blender/m2hb.py`: the loader's Browning M2HB on its roof pintle cradle at true scale (TM 9-1225 proportions), with the M2 ammunition can, a linked belt rising into the left-hand feedway and the right-hand retracting slide, baked to a 2K atlas with a small-arms version of the surface graph (Parkerized steel, walnut grips, olive drab cradle and can, brass and gilding-metal rounds). Nodes `barrel` (recoils inside its support with every round), `muzzle` (on the barrel), `eject` and `charging_handle` drive `web/tank-m2-mount.ts`; `--preview out.png [--angle eye|side|right]` renders the loader's view or a three-quarter view without baking.
 
 ## Map
 

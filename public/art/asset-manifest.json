@@ -228,7 +228,7 @@
   "human_readable_manifest": "asset-manifest.md",
   "visual_inspection": "All three actual diffuse textures opened locally and inspected. No preview renders downloaded.",
   "generated_vehicles": {
-    "note": "Original tank models built by tools/blender/build_tank.py (Blender 5.4, `npm run art:tanks`). The bake inputs below are not shipped; only the baked GLB atlases are.",
+    "note": "Original tank models built by tools/blender/build_tank.py and sherman.py (Blender 5.4 or the bpy 5.3 wheel, `npm run art:tanks`). The bake inputs below are not shipped; only the baked GLB atlases are.",
     "outputs": [
       "public/art/vehicles/sherman.glb",
       "public/art/vehicles/panzer.glb",
@@ -331,6 +331,31 @@
         "license": "CC0-1.0",
         "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rusty_painted_metal/rusty_painted_metal_rough_2k.jpg"
       }
+    ]
+  },
+  "generated_ammo": {
+    "note": "Original 75 mm rounds (M61 APC-T, M48 HE, M64 WP, M18 case) and the German 7.5/8.8 cm Pzgr.39 projectiles, modelled by tools/blender/ammo.py with plain PBR materials; no texture inputs.",
+    "outputs": [
+      "public/art/ammo/shells.glb"
+    ]
+  },
+  "generated_interior": {
+    "note": "Original M4A4 turret interior for the loader's station, tools/blender/interior.py. Baked with the same procedural surface graph and inputs as the vehicles (see generated_vehicles.bake_inputs); only the baked GLB atlas is shipped.",
+    "outputs": [
+      "public/art/interior/sherman_turret.glb"
+    ]
+  },
+  "generated_weapons": {
+    "note": "Original Browning M2HB with cradle, ammunition can and belt for the loader's machine-gun view, tools/blender/m2hb.py. Baked from procedural node graphs with no image inputs; only the baked GLB atlas is shipped.",
+    "outputs": [
+      "public/art/weapons/m2hb.glb"
+    ]
+  },
+  "generated_fx": {
+    "note": "Original effect sprite atlases (ray-marched noise smoke, fireball flipbook, flash petals, sparks, earth clods) rendered with numpy by tools/fx/make_fx_textures.py; no external inputs.",
+    "outputs": [
+      "public/art/fx/glow.png",
+      "public/art/fx/smoke.png"
     ]
   },
   "generated_map": {

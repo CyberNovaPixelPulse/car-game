@@ -30,9 +30,9 @@ async function repairDuringReinforcement(
       evidenceDir: evidence,
     },
     async () => {
-      await expect(c.loader.getByTestId("repair-calibration-result")).toHaveText(
-        "完美校準・額外 +3 HP",
-      );
+      await expect(
+        c.loader.getByTestId("repair-calibration-result"),
+      ).toHaveText("完美校準・額外 +3 HP");
     },
   );
   // The public ready status confirms the authority stopped repair before
@@ -271,7 +271,7 @@ recordedTest.describe(() => {
           await expect(
             page.getByRole("heading", { name: "戰鬥勝利", exact: true }),
           ).toBeInViewport();
-          await expect(page.getByTestId("tank-health")).toBeInViewport();
+          await expect(page.getByTestId("wave-status")).toBeInViewport();
           await page.evaluate(() => window.scrollTo(0, 0));
           await page.screenshot({
             path: `${evidence}/victory-${role}-${width}.png`,

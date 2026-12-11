@@ -1,4 +1,5 @@
 import { CREW_ROLES, ROLE_LABELS, type CrewRole } from "./crew";
+import { driverOpeningOnScreen } from "./tank-battle-view";
 import { battleProjection } from "./tank-battle-view";
 import { DRIVER_VIEW } from "./tank-driver-view";
 import type { OccupationLevel } from "./tank-occupation";
@@ -68,8 +69,8 @@ function practiceHint(state: TankState, role: CrewRole) {
       : "按住 W／S 前進與倒車，A／D 轉向。停穩可讓 AI 裝填手維修；準備好再開始交戰。";
   if (role === "gunner")
     return w.chamber === "loaded"
-      ? "按住方向鍵瞄準，放開約半秒停下；空白鍵射擊。AI 裝填手會處理下一發。"
-      : "按住方向鍵熟悉轉砲與俯仰；等待 AI 裝填手供彈。可指定下一發彈種。";
+      ? "方向鍵左右轉砲塔、上下俯仰，放開約半秒停下；按住 A／D 轉頭觀察（砲塔不動）；空白鍵射擊。AI 裝填手會處理下一發。"
+      : "方向鍵左右轉砲塔、上下俯仰；按住 A／D 轉頭觀察（砲塔不動）。等待 AI 裝填手供彈，可指定下一發彈種。";
   if (state.time < w.stunnedUntil)
     return "剛才站立時被退殼擊中，暈眩五秒。下次聽到開火提醒，按住 C 蹲下避殼。";
   if (w.chamber === "ejecting")
@@ -106,13 +107,9 @@ function fitPracticePanel(
     work?.getBoundingClientRect().top ?? box.bottom,
   );
   if (role === "driver") {
-    const projection = battleProjection("driver", box.width / box.height);
     const openingBottom =
       box.top +
-      (box.height / 2) *
-        (1 +
-          Math.tan(DRIVER_VIEW.verticalFov / 2) /
-            Math.tan(projection.verticalFov / 2));
+      box.height * driverOpeningOnScreen(box.width / box.height).bottom;
     const top = `${Math.ceil(openingBottom + 12)}px`;
     if (panel.style.top !== top) panel.style.top = top;
   }

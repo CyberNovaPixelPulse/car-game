@@ -70,7 +70,15 @@ import { cannonWorldPose } from "./tank-world-pose";
 
 export const DRIVE = { forward: 1, reverse: 2, left: 4, right: 8 } as const;
 /** Role-scoped held bits; cannon fire remains a separate discrete action. */
-export const AIM = { up: 1, down: 2, left: 4, right: 8 } as const;
+export const AIM = {
+  up: 1,
+  down: 2,
+  left: 4,
+  right: 8,
+  /** Gunner's head only: looks around without moving the turret. */
+  lookLeft: 16,
+  lookRight: 32,
+} as const;
 export { AIMING } from "./tank-settings";
 export const BATTLEFIELD = {
   limit: 42,
@@ -93,7 +101,14 @@ export interface TankState {
   weapon: WeaponState;
   battle: EnemyBattle;
   occupation?: OccupationState;
-  turret: { yaw: number; pitch: number; yawRate: number; pitchRate: number };
+  turret: {
+    yaw: number;
+    pitch: number;
+    yawRate: number;
+    pitchRate: number;
+    /** Gunner's head turned away from the sight, radians (right positive). */
+    look: number;
+  };
   tank: {
     hp: number;
     x: number;
@@ -114,7 +129,7 @@ const initial = (seed = 1): TankState => ({
   time: 0,
   weapon: createWeaponState(seed),
   battle: createEnemyBattle(),
-  turret: { yaw: 0, pitch: 0, yawRate: 0, pitchRate: 0 },
+  turret: { yaw: 0, pitch: 0, yawRate: 0, pitchRate: 0, look: 0 },
   tank: {
     hp: TANK_RULES.maxHp,
     x: 0,
@@ -254,7 +269,7 @@ export class TankCore implements GameCore<TankState> {
       this.roleOf(participant) === "driver"
         ? keys & (15 | BOW_FIRE)
         : this.roleOf(participant) === "gunner"
-          ? keys & 15
+          ? keys & (15 | AIM.lookLeft | AIM.lookRight)
           : this.roleOf(participant) === "loader"
             ? keys & (15 | LOAD | CROUCH | MG_FIRE)
             : 0,
@@ -406,6 +421,10 @@ export class TankCore implements GameCore<TankState> {
       w.smoke,
       battlefield.terrain,
       this.occupationLevel?.enemies,
+      {
+        bearing: this.state.tank.yaw + this.state.turret.yaw,
+        loaded: w.chamber === "loaded",
+      },
     );
     // Resolve incoming damage first: zero HP always defeats the crew, even on
     // the step that destroys the last enemy. Weapon/MG/smoke work continues
@@ -461,6 +480,16 @@ export class TankCore implements GameCore<TankState> {
       (turret.pitch === AIMING.maxPitch && turret.pitchRate > 0)
     )
       turret.pitchRate = 0;
+    // The gunner's head turns on its own; released, it swings back to the sight.
+    const look =
+      Number(Boolean(aimKeys & AIM.lookRight)) -
+      Number(Boolean(aimKeys & AIM.lookLeft));
+    turret.look = look
+      ? Math.max(
+          -AIMING.lookMax,
+          Math.min(AIMING.lookMax, turret.look + look * AIMING.lookRate * dt),
+        )
+      : approach(turret.look, 0, AIMING.lookReturn * dt);
     const t = this.state.tank;
     let keys = 0;
     for (const [participant, held] of this.controls)
@@ -629,6 +658,7 @@ export class TankCore implements GameCore<TankState> {
         next.turret.pitch,
         next.turret.yawRate,
         next.turret.pitchRate,
+        next.turret.look,
         next.tank.hp,
         next.tank.x,
         next.tank.z,

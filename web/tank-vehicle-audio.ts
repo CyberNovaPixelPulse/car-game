@@ -1,6 +1,7 @@
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
-import { AIMING, DRIVING } from "./tank-settings";
+import { AIMING, DRIVING, ENGINE, MG_RULES } from "./tank-settings";
+import { M2Voice, parseM2Burst, type M2Burst } from "./tank-m2-audio";
 import type { ShellType } from "./tank-weapons";
 import { BattleSounds, type PlayOptions } from "./tank-battle-audio";
 import { VARIANTS, renderOneShot, type OneShot } from "./tank-audio-synth";
@@ -21,9 +22,27 @@ export interface TankAudioFrame {
  * (~83 Hz), high idle ~23 Hz, a raspy spectrum centred near 1 kHz and a
  * heavy cycle-to-cycle lope.
  */
-const ENGINE = { idle: 1050, governed: 2400, order: 4.5 } as const;
 /** Audible track-link spacing on the sprocket, metres. */
 const LINK_PITCH = 0.34;
+/**
+ * The crew's own engine recording (public/audio, cut by
+ * tools/audio/make_recorded_sfx.py): a cold start that catches 1.5 s in, the
+ * run-up from idle to cruise, and a loop of the cruise. Levels are relative to
+ * the synthesized engine, which stays underneath as the idle bed.
+ */
+const ENGINE_TAKE = {
+  catchAt: 1.5,
+  /**
+   * The run-up starts here in its file, just before the throttle opens
+   * (2.0 s); it then climbs through a gear change to cruise by 10.5 s.
+   */
+  runUpFrom: 1.7,
+  /** rpm (in this model's scale) at which the cruise loop plays at its own pitch. */
+  cruiseRpm: ENGINE.idle + (ENGINE.governed - ENGINE.idle) * 0.55,
+  start: 1,
+  runUp: 0.95,
+  cruise: 0.9,
+} as const;
 /** Sounds made inside the turret are not muffled by the armour. */
 const INTERIOR = new Set<OneShot>([
   "recoil",
@@ -91,7 +110,9 @@ export class TankVehicleAudio {
     time: 0,
     speed: 0,
     shots: 0,
+    mgShots: 0,
     chamber: "empty" as TankState["weapon"]["chamber"],
+    mode: "loading" as TankState["weapon"]["mode"],
     step: 0,
     failed: false,
   };
@@ -109,6 +130,21 @@ export class TankVehicleAudio {
   private battle = new BattleSounds();
   /** The crew's intercom: fire commands, sensings and shouting. */
   private chatter = new CrewChatter();
+  private recordedReady = false;
+  /** The M2 burst recording, sliced round by round (public/audio/mg-burst.wav). */
+  private m2Burst?: M2Burst;
+  private m2?: M2Voice;
+  /** Recorded engine layers; they belong to the current graph. */
+  private cruise?: { source: AudioBufferSourceNode; gain: GainNode };
+  private runUp?: {
+    source: AudioBufferSourceNode;
+    gain: GainNode;
+    endsAt: number;
+    fading: boolean;
+  };
+  private stillFor = 0;
+  /** After a recorded start the synthesized engine fades in under its tail. */
+  private synthFade = { from: 0, to: 0 };
 
   /** Danger beeps must stay audible over the engine: dip the tank briefly. */
   duck(seconds = 0.45) {
@@ -130,12 +166,22 @@ export class TankVehicleAudio {
   }
 
   stop() {
+    this.m2?.stop();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     this.chatter.stop();
     const graph = this.graph;
     this.graph = undefined;
+    const runUp = this.runUp;
+    this.runUp = undefined;
+    this.cruise = undefined;
     if (!graph || !this.context) return;
+    if (runUp)
+      try {
+        runUp.source.stop(this.context.currentTime + 0.25);
+      } catch {
+        /* already stopped */
+      }
     const now = this.context.currentTime;
     graph.master.gain.cancelScheduledValues(now);
     graph.master.gain.setTargetAtTime(0, now, 0.04);
@@ -167,6 +213,7 @@ export class TankVehicleAudio {
     const fresh = !this.graph;
     const graph = (this.graph ??= this.build(audio));
     const now = audio.currentTime;
+    this.m2Voice()?.heartbeat(state.time, now);
     const w = state.weapon;
     const outside = frame.role === "loader" && w.mode === "machine-gun";
     this.outside = outside;
@@ -188,22 +235,11 @@ export class TankVehicleAudio {
     graph.wind.gain.setTargetAtTime(outside ? 0.09 : 0.012, now, 0.3);
 
     if (fresh) {
+      this.synthFade = { from: 0, to: 0 };
+      this.stillFor = 0;
       // A new battle starts with a cold engine; a station switch mid-battle does not.
-      if (state.time < 1.5) {
-        this.play("starter", now + 0.05, { gain: 0.8 });
-        this.ignitionAt = now + 1.45;
-        // The radial catches with a ragged volley of exhaust pops.
-        for (let i = 0; i < 4; i++)
-          this.play(
-            "backfire",
-            now + 1.45 + i * (0.12 + Math.random() * 0.22),
-            {
-              world: true,
-              gain: 0.55 + Math.random() * 0.3,
-              pan: 0.25,
-            },
-          );
-      } else this.ignitionAt = now;
+      if (state.time < 1.5) this.coldStart(now);
+      else this.ignitionAt = now;
     }
     if (!this.primed) {
       this.primed = true;
@@ -226,6 +262,146 @@ export class TankVehicleAudio {
     this.remember(state);
   }
 
+  /** The recorded start if it has decoded (waiting briefly for it), else the synthesized one. */
+  private coldStart(now: number) {
+    const graph = this.graph!;
+    const take = this.recorded.get("engine-start");
+    if (take) return this.recordedStart(now, take);
+    if (this.recordedReady || !this.recordedLoad) return this.synthStart(now);
+    // The first battle can open before the recordings decode: hold the engine
+    // for them, never longer than a moment.
+    this.ignitionAt = Number.POSITIVE_INFINITY;
+    const waiting = () =>
+      this.graph === graph && this.ignitionAt === Number.POSITIVE_INFINITY;
+    const giveUp = window.setTimeout(() => {
+      if (waiting()) this.synthStart(this.context!.currentTime);
+    }, 2500);
+    this.timers.push(giveUp);
+    void this.recordedLoad.then(() => {
+      if (!waiting()) return;
+      clearTimeout(giveUp);
+      const at = this.context!.currentTime;
+      const late = this.recorded.get("engine-start");
+      if (late) this.recordedStart(at, late);
+      else this.synthStart(at);
+    });
+  }
+
+  private recordedStart(now: number, take: AudioBuffer) {
+    this.play("starter", now, {
+      sample: "engine-start",
+      gain: ENGINE_TAKE.start,
+      destination: this.graph!.cabin,
+      detune: 0,
+    });
+    this.ignitionAt = now + ENGINE_TAKE.catchAt;
+    this.synthFade = {
+      from: now + take.duration - 2.8,
+      to: now + take.duration - 0.4,
+    };
+  }
+
+  private synthStart(now: number) {
+    this.play("starter", now + 0.05, { gain: 0.8 });
+    this.ignitionAt = now + 1.45;
+    // The radial catches with a ragged volley of exhaust pops.
+    for (let i = 0; i < 4; i++)
+      this.play("backfire", now + 1.45 + i * (0.12 + Math.random() * 0.22), {
+        world: true,
+        gain: 0.55 + Math.random() * 0.3,
+        pan: 0.25,
+      });
+  }
+
+  /**
+   * Recorded engine while driving: the run-up from idle to cruise when the
+   * tank pulls away from a halt, then the cruise loop, its pitch following
+   * the revs. Returns how much of the engine the recordings now carry.
+   */
+  private recordedEngine(
+    state: TankState,
+    graph: Graph,
+    now: number,
+    dt: number,
+    running: boolean,
+    rpm: number,
+  ) {
+    const context = this.context!;
+    const loop = this.recorded.get("engine-run");
+    const runUpTake = this.recorded.get("engine-drive");
+    if (!loop && !runUpTake) return 0;
+    const moving = Math.abs(state.tank.speed);
+    // While the recorded start is still idling, it is the engine.
+    const starting = now < this.synthFade.to;
+    if (
+      runUpTake &&
+      running &&
+      !starting &&
+      !this.runUp &&
+      this.stillFor > 1.5 &&
+      moving > 0.25 &&
+      this.load > 0.2
+    ) {
+      const source = context.createBufferSource();
+      source.buffer = runUpTake;
+      const gain = context.createGain();
+      gain.gain.value = ENGINE_TAKE.runUp;
+      source.connect(gain).connect(graph.cabin);
+      source.start(now, ENGINE_TAKE.runUpFrom);
+      source.onended = () => gain.disconnect();
+      this.runUp = {
+        source,
+        gain,
+        endsAt: now + runUpTake.duration - ENGINE_TAKE.runUpFrom,
+        fading: false,
+      };
+    }
+    if (moving < 0.15) this.stillFor += Math.max(0, dt);
+    else this.stillFor = 0;
+    let runUpMix = 0;
+    const r = this.runUp;
+    if (r) {
+      const left = r.endsAt - now;
+      if (left <= 0) this.runUp = undefined;
+      else if (!r.fading && (!running || (moving < 0.4 && this.load < 0.02))) {
+        // Pulled up short: let the run-up die away instead of revving on.
+        r.fading = true;
+        r.gain.gain.setTargetAtTime(0, now, 0.15);
+        r.source.stop(now + 0.7);
+        r.endsAt = now + 0.7;
+      } else if (!r.fading) {
+        runUpMix = clamp01(left / 1.2);
+        r.gain.gain.setTargetAtTime(ENGINE_TAKE.runUp * runUpMix, now, 0.1);
+      }
+    }
+    if (loop && !this.cruise) {
+      const source = context.createBufferSource();
+      source.buffer = loop;
+      source.loop = true;
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      source.connect(gain).connect(graph.cabin);
+      source.start(now, Math.random() * loop.duration);
+      graph.sources.push(source);
+      this.cruise = { source, gain };
+    }
+    const cruise = running && !starting ? clamp01(moving / 1.2) : 0;
+    const rev = clamp01((rpm - ENGINE.idle) / (ENGINE.governed - ENGINE.idle));
+    if (this.cruise) {
+      this.cruise.gain.gain.setTargetAtTime(
+        ENGINE_TAKE.cruise * cruise * (0.6 + 0.4 * rev) * (1 - runUpMix),
+        now,
+        0.25,
+      );
+      this.cruise.source.playbackRate.setTargetAtTime(
+        Math.max(0.8, Math.min(1.25, rpm / ENGINE_TAKE.cruiseRpm)),
+        now,
+        0.15,
+      );
+    }
+    return Math.max(cruise, runUpMix);
+  }
+
   private remember(state: TankState) {
     this.battle.remember(state);
     const w = state.weapon;
@@ -233,7 +409,9 @@ export class TankVehicleAudio {
       time: state.time,
       speed: state.tank.speed,
       shots: w.shotsFired,
+      mgShots: w.mg.shots,
       chamber: w.chamber,
+      mode: w.mode,
       step: Math.floor(w.loadProgress * 4),
       failed: state.battle.failed,
     };
@@ -327,8 +505,20 @@ export class TankVehicleAudio {
       e.firing.frequency.setTargetAtTime(2, now, 0.5);
       e.lope.frequency.setTargetAtTime(4, now, 0.5);
     }
+    // Recorded layers carry the engine when they can; the synthesis recedes
+    // to an idle bed under them and waits out the recorded start.
+    const recorded = this.recordedEngine(state, graph, now, dt, running, rpm);
+    const fade =
+      this.synthFade.to > this.synthFade.from
+        ? clamp01(
+            (now - this.synthFade.from) /
+              (this.synthFade.to - this.synthFade.from),
+          )
+        : 1;
     e.level.gain.setTargetAtTime(
-      running ? 0.2 + 0.16 * rev + 0.08 * this.load : 0,
+      running
+        ? (0.2 + 0.16 * rev + 0.08 * this.load) * fade * (1 - 0.7 * recorded)
+        : 0,
       now,
       alive ? 0.08 : 0.6,
     );
@@ -406,6 +596,23 @@ export class TankVehicleAudio {
       this.play("recoil", now + 0.035, { gain: 0.6 });
       this.play("runout", now + 0.36, { gain: 0.45 });
     }
+    const rounds = w.mg.shots - this.last.mgShots;
+    if (rounds > 0) this.m2Rounds(Math.min(rounds, 4), outside, now);
+    // Up on the M2 the loader racks the retracting slide twice to chamber a round.
+    if (w.mode === "machine-gun" && this.last.mode !== "machine-gun") {
+      const graph = this.graph!;
+      const destination = outside ? graph.master : graph.cabin;
+      if (this.recorded.get("mg-charge"))
+        this.play("handle", now, {
+          sample: "mg-charge",
+          gain: outside ? 0.95 : 0.45,
+          destination,
+          detune: 0,
+        });
+      else
+        for (const at of [0.15, 0.44, 1.02, 1.32])
+          this.play("handle", now + at, { gain: 0.6, destination });
+    }
     // The semi-automatic breech throws the case when the ejection completes.
     if (this.last.chamber === "ejecting" && w.chamber !== "ejecting") {
       // Breech block drops open, the extractor flicks the case out, and it
@@ -476,11 +683,7 @@ export class TankVehicleAudio {
     );
   }
 
-  private play(
-    kind: OneShot,
-    at: number,
-    options: PlayOptions & { destination?: AudioNode } = {},
-  ) {
+  private play(kind: OneShot, at: number, options: PlayOptions = {}) {
     const graph = this.graph;
     const context = this.context;
     if (!graph || !context) return;
@@ -490,8 +693,13 @@ export class TankVehicleAudio {
       ? this.recorded.get(options.sample)
       : undefined;
     if (options.sample && !recorded) return;
+    const preferred = options.prefer
+      ? this.pickRecorded(options.prefer)
+      : undefined;
     const buffer =
-      recorded ?? this.buffer(kind, Math.floor(Math.random() * VARIANTS[kind]));
+      recorded ??
+      preferred ??
+      this.buffer(kind, Math.floor(Math.random() * VARIANTS[kind]));
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.detune.value = options.detune ?? (Math.random() - 0.5) * 60;
@@ -517,12 +725,58 @@ export class TankVehicleAudio {
     else if (INTERIOR.has(kind)) tail.connect(graph.master);
     else if (options.world && this.outside) {
       tail.connect(graph.master);
-      tail.connect(graph.space);
+      // A recording already rings with the field it was made in.
+      if (!preferred) tail.connect(graph.space);
     } else tail.connect(graph.cabin);
     source.start(Math.max(context.currentTime, at));
     source.onended = () => {
       for (const node of nodes) node.disconnect();
     };
+  }
+
+  private m2Voice() {
+    if (!this.m2Burst || !this.context) return undefined;
+    if (this.m2?.context !== this.context)
+      this.m2 = new M2Voice(this.context, this.m2Burst);
+    return this.m2;
+  }
+
+  /**
+   * The loader's M2, round by round from the burst recording, on the gun's
+   * own cadence; a low thump under each report gives it weight in the chest.
+   * Out in the hatch it is right beside the loader; inside it is the roof.
+   */
+  private m2Rounds(count: number, outside: boolean, now: number) {
+    const graph = this.graph!;
+    const out = outside ? graph.master : graph.cabin;
+    const voice = this.m2Voice();
+    if (!voice) {
+      for (let i = 0; i < count; i++)
+        this.play("m2", now + i * MG_RULES.interval, {
+          world: outside,
+          gain: outside ? 0.95 : 0.6,
+          pan: outside ? 0.1 : 0,
+        });
+      return;
+    }
+    for (const at of voice.fire(count, now, out, outside ? 1 : 0.55))
+      this.play("m2", at, {
+        gain: outside ? 0.5 : 0.3,
+        lowpass: 200,
+        detune: -200,
+        destination: out,
+      });
+  }
+
+  /** A random loaded take of `family` (`family` itself or `family-1`, `family-2`…). */
+  private pickRecorded(family: string) {
+    const takes: AudioBuffer[] = [];
+    for (const [name, buffer] of this.recorded)
+      if (buffer && (name === family || name.startsWith(`${family}-`)))
+        takes.push(buffer);
+    return takes.length
+      ? takes[Math.floor(Math.random() * takes.length)]
+      : undefined;
   }
 
   private buffer(kind: OneShot, take: number) {
@@ -696,8 +950,9 @@ export class TankVehicleAudio {
   }
 
   /**
-   * Optional real recordings of the loader's call-out. Drop files into
-   * public/audio/ (see its README); without them speech synthesis is used.
+   * Real recordings listed in public/audio/manifest.json: the loader's
+   * call-outs, the cannon, the engine and the M2. Each is optional; without
+   * one, speech or synthesis stands in.
    */
   private loadRecorded(context: AudioContext) {
     this.recordedLoad ??= (async () => {
@@ -708,6 +963,17 @@ export class TankVehicleAudio {
         if (response.ok) {
           const manifest = await response.json();
           files = { ...manifest.callouts, ...manifest.samples };
+          const burst = parseM2Burst(manifest.m2Burst);
+          if (burst)
+            void fetch(base + burst.file)
+              .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
+              .then((data) => context.decodeAudioData(data))
+              .then((buffer) => {
+                this.m2Burst = { ...burst, buffer };
+              })
+              .catch(() => {
+                /* synthesis stands in */
+              });
         }
       } catch {
         return;
@@ -725,7 +991,9 @@ export class TankVehicleAudio {
           /* undecodable: fall back to speech */
         }
       }
-    })();
+    })().finally(() => {
+      this.recordedReady = true;
+    });
     return this.recordedLoad;
   }
 }

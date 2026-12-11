@@ -8,26 +8,34 @@ export class MuzzleFlash {
     private scene: THREE.Scene,
     private size: number,
   ) {
+    // Flame petals of uneven length round a white-hot core, like the
+    // flashes in the battle effects' atlas.
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 64;
+    canvas.width = canvas.height = 128;
     const context = canvas.getContext("2d")!;
-    const glow = context.createRadialGradient(32, 32, 1, 32, 32, 30);
-    glow.addColorStop(0, "rgba(255,255,230,1)");
-    glow.addColorStop(0.18, "rgba(255,236,145,1)");
-    glow.addColorStop(0.45, "rgba(255,151,43,0.85)");
-    glow.addColorStop(1, "rgba(255,104,20,0)");
-    context.fillStyle = glow;
-    context.beginPath();
-    for (let i = 0; i < 16; i++) {
-      const angle = (i * Math.PI) / 8;
-      const radius = i % 2 ? 12 : 31;
-      const x = 32 + Math.cos(angle) * radius;
-      const y = 32 + Math.sin(angle) * radius;
-      if (i === 0) context.moveTo(x, y);
-      else context.lineTo(x, y);
-    }
-    context.closePath();
-    context.fill();
+    context.globalCompositeOperation = "lighter";
+    const petals = [0.95, 0.62, 0.84, 0.55, 0.9, 0.68, 0.78];
+    petals.forEach((reach, i) => {
+      context.save();
+      context.translate(64, 64);
+      context.rotate((i / petals.length) * Math.PI * 2 + (i % 2) * 0.2);
+      context.scale(1, 0.24);
+      const flame = context.createRadialGradient(0, 0, 0, 0, 0, 62 * reach);
+      flame.addColorStop(0, "rgba(255,240,200,0.9)");
+      flame.addColorStop(0.35, "rgba(255,170,60,0.55)");
+      flame.addColorStop(1, "rgba(255,90,20,0)");
+      context.fillStyle = flame;
+      context.beginPath();
+      context.arc(31 * reach, 0, 31 * reach, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+    });
+    const core = context.createRadialGradient(64, 64, 0, 64, 64, 30);
+    core.addColorStop(0, "rgba(255,255,240,1)");
+    core.addColorStop(0.4, "rgba(255,226,150,0.85)");
+    core.addColorStop(1, "rgba(255,140,40,0)");
+    context.fillStyle = core;
+    context.fillRect(0, 0, 128, 128);
     this.texture = new THREE.CanvasTexture(canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.sprite = new THREE.Sprite(

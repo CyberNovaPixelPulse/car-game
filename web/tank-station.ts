@@ -17,10 +17,6 @@ import type { CameraPreferences } from "./tank-motion-preferences";
 import type { SceneQuality } from "./tank-scene-quality";
 import { MG_RULES, REPAIR_RULES, TANK_RULES } from "./tank-settings";
 import { smokeSight } from "./tank-smoke";
-import {
-  presentSpeedometerNeedle,
-  speedometerMarkup,
-} from "./tank-speedometer";
 import { JAM_RULES, SHELL_LABELS } from "./tank-weapons";
 import { cannonWorldPose } from "./tank-world-pose";
 
@@ -63,11 +59,11 @@ function stationMarkup(
   return `<section class="workstation battle-station" data-role="${role}" aria-label="${ROLE_LABELS[role]}戰鬥">
     <div class="battle-overview hud-panel">
       <h2>${ROLE_LABELS[role]}工作站</h2>
-      <p class="crew-health">共用坦克血量 <strong data-testid="tank-health">${TANK_RULES.maxHp}/${TANK_RULES.maxHp}</strong></p>
+      <p class="crew-health visually-hidden">共用坦克血量 <strong data-testid="tank-health">${TANK_RULES.maxHp}/${TANK_RULES.maxHp}</strong></p>
       <p data-testid="wave-status"></p>
       <div class="driver-instruments">
-        ${role === "driver" ? speedometerMarkup() : '<p class="speed-readout">速度 <strong data-testid="tank-speed">0.0</strong> m/s</p>'}
-        ${role === "driver" ? "" : '<p><span data-testid="tank-motion">靜止</span> · <span data-testid="tank-contact">車體正常</span></p>'}
+        ${role === "driver" ? '<p class="visually-hidden" role="group" aria-label="駕駛時速表">時速 <strong data-testid="tank-speed">0.0</strong> km/h</p>' : '<p class="speed-readout">速度 <strong data-testid="tank-speed">0.0</strong> m/s</p>'}
+        <p><span data-testid="tank-motion">靜止</span> · <span data-testid="tank-contact">車體正常</span></p>
       </div>
       <p class="heading-readout">車身朝向 <strong data-testid="hull-heading">0°</strong>${role === "driver" ? " · " : "<br>"}砲管朝向 <strong data-testid="turret-heading">0.0°</strong> · 仰角 <strong data-testid="turret-pitch">0.0°</strong></p>
       ${role === "loader" ? '<p class="loader-mode-line"><strong data-testid="loader-mode">裝填模式</strong> · Tab 切換工作</p>' : ""}
@@ -99,7 +95,7 @@ function stationMarkup(
       role === "gunner"
         ? `
       <div class="battle-viewport"><span class="sight" aria-hidden="true"></span></div>
-      <div class="battle-work hud-panel">${weaponStatus}<p>水平轉速 <strong data-testid="turret-yaw-rate">0.0°/s</strong> · 俯仰轉速 <strong data-testid="turret-pitch-rate">0.0°/s</strong></p><p class="note gunner-controls">按住方向鍵左右轉砲、上下俯仰；約半秒加速與停止，反向先煞停再反轉。</p><p class="note">主炮就緒後，按空白鍵開火。</p></div>
+      <div class="battle-work hud-panel">${weaponStatus}<p>水平轉速 <strong data-testid="turret-yaw-rate">0.0°/s</strong> · 俯仰轉速 <strong data-testid="turret-pitch-rate">0.0°/s</strong> · 頭部 <strong data-testid="gunner-look">正前方</strong></p><p class="note gunner-controls">方向鍵左右轉砲塔、上下俯仰；約半秒加速與停止，反向先煞停再反轉。按住 A／D 轉頭觀察四周（砲塔不動），放開就回到瞄準鏡。</p><p class="note">主炮就緒後，按空白鍵開火。</p></div>
     `
         : role === "driver"
           ? `
@@ -249,7 +245,6 @@ function bindBattleHud(
 ) {
   const wave = readout(root, "wave-status");
   const speed = readout(root, "tank-speed");
-  const speedNeedle = root.querySelector(".speed-needle");
   const motion = readout(root, "tank-motion");
   const contact = readout(root, "tank-contact");
   const heading = readout(root, "hull-heading");
@@ -297,7 +292,6 @@ function bindBattleHud(
     const magnitude = Math.abs(tank.speed);
     const displaySpeed = role === "driver" ? magnitude * 3.6 : magnitude;
     speed.textContent = displaySpeed.toFixed(1);
-    if (speedNeedle) presentSpeedometerNeedle(speedNeedle, displaySpeed);
     motion.textContent = tank.blocked
       ? "受阻"
       : magnitude < 0.05
@@ -400,6 +394,8 @@ function sightReadout(state: TankState, machineGun: boolean) {
 function bindGunnerHud(root: HTMLElement) {
   const yawRate = readout(root, "turret-yaw-rate");
   const pitchRate = readout(root, "turret-pitch-rate");
+  const look = readout(root, "gunner-look");
+  const sight = root.querySelector<HTMLElement>(".sight");
   const smoke = readout(root, "smoke-status");
   const warning = readout(root, "enemy-warning");
   const activity = readout(root, "enemy-activity");
@@ -408,6 +404,14 @@ function bindGunnerHud(root: HTMLElement) {
   return (state: TankState) => {
     yawRate.textContent = `${degrees(state.turret.yawRate)}°/s`;
     pitchRate.textContent = `${degrees(state.turret.pitchRate)}°/s`;
+    // The crosshair is the gun's: it fades while the head is turned away.
+    const turned = state.turret.look;
+    look.textContent =
+      Math.abs(turned) < 0.02
+        ? "正前方"
+        : `${turned > 0 ? "右" : "左"} ${Math.round(Math.abs((turned * 180) / Math.PI))}°`;
+    if (sight)
+      sight.style.opacity = String(Math.max(0, 1 - Math.abs(turned) / 0.12));
     smoke.textContent = sightReadout(state, false);
     const contacts = state.intel.contacts;
     const visible = contacts.filter((enemy) => enemy.visible && enemy.hp > 0);

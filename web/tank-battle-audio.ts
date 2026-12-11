@@ -1,4 +1,3 @@
-import { MG_RULES } from "./tank-settings";
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
 import type { OneShot } from "./tank-audio-synth";
@@ -16,6 +15,10 @@ export interface PlayOptions {
   world?: boolean;
   /** Name of a recorded sample (public/audio/manifest.json) to use instead, if loaded. */
   sample?: string;
+  /** Recorded takes to prefer (`name` or `name-1`, `name-2`…); synthesis if none loaded. */
+  prefer?: string;
+  /** Route straight here instead of by kind and listener position. */
+  destination?: AudioNode;
 }
 export type Play = (kind: OneShot, at: number, options?: PlayOptions) => void;
 
@@ -35,7 +38,6 @@ export class BattleSounds {
   private impacts = new Set<number>();
   private passed = new Set<number>();
   private hitAt = -100;
-  private mgShots = 0;
   private bowShots = 0;
   private nextArtillery = 0;
   private nextRepair = 0;
@@ -48,7 +50,6 @@ export class BattleSounds {
     for (const i of state.weapon.impacts) this.impacts.add(i.id);
     for (const p of state.battle.projectiles) this.passed.add(p.id);
     this.hitAt = state.battle.lastHitAt;
-    this.mgShots = state.weapon.mg.shots;
     this.bowShots = state.weapon.bow?.shots ?? 0;
   }
 
@@ -156,22 +157,7 @@ export class BattleSounds {
     }
     this.hitAt = battle.lastHitAt;
 
-    const shots = w.mg.shots - this.mgShots;
-    for (let i = 0; i < Math.min(shots, 3); i++) {
-      const at = now + i * MG_RULES.interval;
-      play("m2", at, {
-        world: listener.outside,
-        gain: listener.outside ? 1 : 0.65,
-        pan: listener.outside ? 0.1 : 0,
-      });
-      // Brass and links rain onto the turret roof with nearly every round.
-      if (Math.random() < 0.85)
-        play("mg-brass", at + 0.05 + Math.random() * 0.12, {
-          gain: listener.outside ? 0.65 : 0.3,
-          pan: (Math.random() - 0.5) * 0.6,
-        });
-    }
-    this.mgShots = w.mg.shots;
+    // The loader's M2 is voiced round by round by TankVehicleAudio.
 
     // Bow .30 cal: lighter and faster than the .50; deafening for the driver
     // sitting beside it. Rounds glancing off armour whine away.
@@ -183,8 +169,6 @@ export class BattleSounds {
           detune: 350 + (Math.random() - 0.5) * 120,
           pan: listener.role === "driver" ? 0.35 : 0,
         });
-        if (Math.random() < 0.35)
-          play("mg-brass", now + 0.05, { gain: 0.3, detune: 300 });
         if (t.hit) {
           const p = place(t.endX, t.endZ);
           play("ricochet", p.at, {

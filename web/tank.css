@@ -828,13 +828,6 @@ legend {
   top: var(--hud-inset);
   width: var(--hud-width);
 }
-.battle-overview .crew-health {
-  font-size: 16px;
-}
-.battle-overview .crew-health strong {
-  font-size: 20px;
-  font-weight: 900;
-}
 .battle-overview [data-testid="wave-status"] {
   margin-top: 4px;
 }
@@ -844,42 +837,7 @@ legend {
   margin: 8px 0;
   border-block: 1px solid var(--hud-rule);
 }
-.speedometer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.speedometer svg {
-  width: 116px;
-  height: 108px;
-  flex: none;
-  fill: none;
-  stroke: var(--hud-muted);
-  stroke-width: 1.5;
-}
-.speedometer text {
-  fill: var(--hud-foreground);
-  stroke: none;
-  font:
-    13px "Noto Serif TC",
-    serif;
-  text-anchor: middle;
-}
-.speedometer .speed-needle {
-  fill: var(--hud-danger);
-  stroke: none;
-}
-.speedometer .speed-hub {
-  fill: var(--hud-foreground);
-}
-.speedometer .speed-readout {
-  display: grid;
-  gap: 2px;
-  font-variant-numeric: tabular-nums;
-}
-.speedometer .speed-readout span {
-  font-size: 14px;
-}
+
 .battle-overview .speed-readout strong {
   font-size: 22px;
   line-height: 1.2;
@@ -1308,12 +1266,6 @@ legend {
   .battle-station h2 {
     font-size: 16px;
   }
-  .battle-overview .crew-health {
-    font-size: 13px;
-  }
-  .battle-overview .crew-health strong {
-    font-size: 16px;
-  }
   .battle-alerts {
     top: 270px;
     left: 8px;
@@ -1336,9 +1288,6 @@ legend {
 }
 .battle-station[data-role="driver"] .battle-overview h2 {
   margin-bottom: 4px;
-}
-.battle-station[data-role="driver"] .crew-health strong {
-  line-height: 1;
 }
 .battle-station[data-role="driver"] .driver-instruments {
   margin: 4px 0;
@@ -1697,18 +1646,11 @@ legend {
 .battle-station[data-role="driver"] .battle-overview {
   padding: 8px 12px;
 }
-.battle-station[data-role="driver"] .speedometer svg {
-  width: 80px;
-  height: 80px;
-}
+
 .battle-station[data-role="driver"] .speed-readout strong {
   font-size: 28px;
 }
-.speedometer .speed-motion,
-.speedometer .speed-motion span {
-  font-size: 12px;
-  white-space: nowrap;
-}
+
 .battle-station[data-role="driver"] .heading-readout {
   font-size: 12px;
   line-height: 1.5;
@@ -1727,9 +1669,6 @@ legend {
 }
 .practice-controls[data-scrollable="true"] .practice-scroll-note {
   display: inline;
-}
-.speedometer text {
-  font-size: 24px;
 }
 
 .battle-station[data-practice="true"][data-role="driver"] .practice-controls {

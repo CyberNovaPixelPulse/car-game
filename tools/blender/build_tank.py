@@ -2,6 +2,9 @@
 
 Blender --background --factory-startup --python tools/blender/build_tank.py -- \
     --kind sherman --out public/art/vehicles/sherman.glb [--tex 2048]
+or, with the `bpy` wheel (pip install bpy==5.3.1, Python 3.13), without a Blender install:
+python3 tools/blender/build_tank.py -- --kind sherman --out public/art/vehicles/sherman.glb
+The Sherman builder lives in sherman.py; the Panzer IV and Tiger builders are below.
 
 Node contract read by web/tank-vehicle-model.ts:
   tank            root, origin at ground centre, forward -Z (Blender +Y).
@@ -24,8 +27,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(__file__))
+import bpy  # noqa: E402  (first: the bpy wheel only exposes bmesh after it)
 import bmesh  # noqa: E402
-import bpy  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
 import common as C  # noqa: E402
@@ -36,7 +39,8 @@ PI = math.pi
 LOOKS = {
     # linear-ish colours; olive drab weathered toward a dusty khaki-green
     # olive drab with hard-edged black disruptive patches, campaign-worn
-    "sherman": dict(base=(0.062, 0.066, 0.036, 1), camo=[((0.008, 0.008, 0.007, 1), 0.8, 0.515)], camo_edge=0.008,
+    # British SCC 15 olive drab, no disruptive pattern in Normandy; campaign-worn
+    "sherman": dict(base=(0.058, 0.062, 0.034, 1), camo=[], camo_edge=0.008,
                     wear=0.95, dust=0.45, mud=0.95, zimmerit=False),
     # dunkelgelb with soft sprayed olive and red-brown bands; zimmerit only on armour
     "panzer": dict(base=(0.43, 0.33, 0.15, 1), camo=[((0.07, 0.085, 0.04, 1), 0.7, 0.515), ((0.13, 0.045, 0.022, 1), 0.85, 0.545)],
@@ -121,344 +125,15 @@ def link_bm(width, pitch, kind):
         bpy.data.meshes.remove(me)
 
     body = pitch * 0.95
-    if kind == "sherman":  # T48 rubber chevron block on a steel backing
-        add(C.bm_box((width * 0.88, body, 0.03), (0, 0, 0.022)))
-        add(C.bm_box((width * 0.93, body * 0.94, 0.042), (0, 0, -0.016)))
-        for sx in S:
-            add(C.bm_box((width * 0.42, 0.034, 0.022), (sx * width * 0.21, 0.0, -0.045), (0, 0, sx * 0.42)))
-        for sx in S:  # end connectors clamp the shared pin between two links
-            add(C.bm_box((0.034, 0.05, 0.046), (sx * width * 0.52, pitch * 0.5, 0.004)))
-        add(C.bm_box((0.026, 0.075, 0.07), (0, 0, 0.068)))
-    else:  # cast steel links with grousers and a centre guide horn
-        add(C.bm_box((width, body, 0.03), (0, 0, -0.012)))
-        add(C.bm_box((width * 0.96, 0.03, 0.022), (0, 0.0, -0.036)))
-        horn = 0.09 if kind == "tiger" else 0.07  # one centre guide horn runs between the wheel discs
-        add(C.bm_box((0.026, body * 0.6, horn), (0, 0, 0.004 + horn / 2)))
-        for sx in S:
-            add(C.bm_cyl(0.022, width * 0.47, 10, (sx * width * 0.25, -pitch * 0.47, -0.005), (0, PI / 2, 0)))
+    # cast steel links with grousers and a centre guide horn (the Sherman's T48 is in sherman.py)
+    add(C.bm_box((width, body, 0.03), (0, 0, -0.012)))
+    add(C.bm_box((width * 0.96, 0.03, 0.022), (0, 0.0, -0.036)))
+    horn = 0.09 if kind == "tiger" else 0.07  # one centre guide horn runs between the wheel discs
+    add(C.bm_box((0.026, body * 0.6, horn), (0, 0, 0.004 + horn / 2)))
+    for sx in S:
+        add(C.bm_cyl(0.022, width * 0.47, 10, (sx * width * 0.25, -pitch * 0.47, -0.005), (0, PI / 2, 0)))
     add(C.bm_cyl(0.02, width * 1.08, 10, (0, pitch * 0.5, 0), (0, PI / 2, 0)))
     return bm
-
-
-# ------------------------------------------------------------ sherman
-
-
-def build_sherman(k):
-    H = "hull"
-    xt, track_w, pitch = 1.08, 0.42, 0.152
-
-    # lower hull tub between the tracks
-    k.hull(H, [(sx * 0.82, y, z) for sx in S for y, z in [(2.25, 0.44), (2.25, 1.22), (-2.98, 1.22), (-2.98, 0.6), (-2.8, 0.43)]], bevel=0.02)
-    # one-piece cast differential housing (rounded nose)
-    prof = [(2.15, 1.25), (2.55, 1.18), (2.84, 1.01), (2.99, 0.8), (2.97, 0.62), (2.82, 0.49), (2.5, 0.42), (2.15, 0.42)]
-    cy, cz = 2.6, 0.83
-    pts = [(sx * 0.86, y, z) for sx in S for y, z in prof]
-    pts += [(sx * 0.96, cy + (y - cy) * 0.9, cz + (z - cz) * 0.86) for sx in S for y, z in prof]
-    k.hull(H, pts, mat="cast", bevel=0.03, segs=3, smooth=55)
-    for sx in S:  # final drive housings
-        k.cyl_x(H, 0.2, 0.16, (sx * 0.9, 2.53, 0.8), mat="cast", segs=32, bevel=0.015)
-        for z in (0.66, 0.94):
-            k.bolts(H, [(sx * 0.82, y, z) for y in (2.2, 2.3, 2.4)], "x")
-    # tow clevises
-    for sx in S:
-        k.box(H, (0.12, 0.13, 0.16), (sx * 0.6, 2.93, 0.6), mat="cast", bevel=0.02)
-        k.cyl_x(H, 0.032, 0.2, (sx * 0.6, 2.97, 0.58), mat="steel", segs=12)
-
-    # upper hull: sponsons over the tracks, 56 degree welded glacis
-    gy0, gz0, gy1, gz1 = 2.18, 1.22, 1.05, 1.98
-    k.hull(H, [(sx * 1.28, y, z) for sx in S for y, z in [(gy0, gz0), (gy1, gz1), (-2.86, 1.98), (-3.02, 1.22)]], bevel=0.018)
-    slope = (gz1 - gz0) / (gy0 - gy1)
-    gl = lambda y: gz0 + (gy0 - y) * slope  # noqa: E731
-    g_rot = (-math.atan2(gy0 - gy1, gz1 - gz0) + PI / 2 - PI / 2, 0, 0)
-    tilt = math.atan(slope)  # glacis angle from horizontal
-    on_glacis = (tilt - PI / 2, 0, 0)  # thin parts lying on the plate
-    for sx in S:
-        k.weld(H, (sx * 1.28, gy0, gz0), (sx * 1.28, gy1, gz1))
-        k.weld(H, (sx * 1.28, gy0, gz0), (sx * 1.28, -3.02, gz0))
-    k.weld(H, (-1.28, gy1, gz1), (1.28, gy1, gz1))
-    k.weld(H, (-1.28, gy0, gz0), (1.28, gy0, gz0))
-
-    # driver and co-driver hoods with hatches and periscopes
-    for c in (-0.5, 0.5):
-        pts = []
-        for dx in (-0.25, 0.25):
-            pts += [(c + dx, 1.72, gl(1.72) - 0.03), (c + dx, 1.72, 2.0), (c + dx * 0.9, 1.66, 2.045), (c + dx * 0.9, 1.1, 2.045), (c + dx, 1.08, 1.96)]
-        k.hull(H, pts, mat="cast", bevel=0.035, segs=3)
-        k.box(H, (0.2, 0.02, 0.035), (c, 1.726, 1.88), mat="dark", bevel=0)
-        k.box(H, (0.42, 0.46, 0.022), (c, 1.38, 2.056), bevel=0.008)
-        k.cyl_x(H, 0.024, 0.34, (c, 1.13, 2.065), mat="steel", segs=10)
-        k.box(H, (0.1, 0.17, 0.075), (c + 0.1, 1.5, 2.1), bevel=0.01)
-        k.box(H, (0.085, 0.012, 0.05), (c + 0.1, 1.586, 2.1), mat="dark", bevel=0)
-        k.bar(H, (c - 0.12, 1.25, 2.075), (c - 0.12, 1.4, 2.075), 0.02, 0.02)
-    # bow machine gun ball mount
-    bx, by = 0.98, 1.72
-    nrm = (0, math.sin(tilt), math.cos(tilt))
-    k.add(H, C.bm_sphere(0.1, (bx, by + 0.02, gl(by) + 0.03), segs=20, rings=12), "cast", 0.0)
-    k.cyl(H, 0.14, 0.05, (bx, by, gl(by) + 0.01), rot=(-(PI / 2 - tilt), 0, 0), mat="cast", segs=28)
-    k.strut(H, (bx, by + 0.09, gl(by) + 0.06), (bx, by + 0.42, gl(by) + 0.04), 0.017, mat="dark")
-    # headlights with brush guards
-    for sx in S:
-        x, y = sx * 1.06, 1.98
-        k.cyl_y(H, 0.075, 0.13, (x, y + 0.02, gl(y) + 0.13), mat="steel", segs=20)
-        k.cyl_y(H, 0.062, 0.01, (x, y + 0.09, gl(y) + 0.13), mat="dark", segs=20, bevel=0)
-        for dx in (-0.12, 0.12):
-            k.strut(H, (x + dx, y - 0.1, gl(y - 0.1)), (x + dx, y + 0.14, gl(y) + 0.26), 0.012)
-        k.strut(H, (x - 0.12, y + 0.14, gl(y) + 0.26), (x + 0.12, y + 0.14, gl(y) + 0.26), 0.012)
-    # spare track blocks on the lower glacis
-    for i, x in enumerate((-0.84, -0.66, 0.66, 0.84)):
-        bm = link_bm(track_w, pitch, "sherman")
-        bm.transform(C.mat4((x, 2.06, gl(2.06) + 0.04), (tilt - PI / 2, 0, PI / 2)))
-        k.add(H, bm, "rubber", 0.0)
-    # appliqué armour on the sponsons
-    for sx, y0, y1 in ((1, 0.12, 0.88), (-1, 0.3, 0.98)):
-        x = sx * 1.2925
-        k.box(H, (0.025, y1 - y0, 0.56), (x, (y0 + y1) / 2, 1.62), bevel=0.006)
-        for z in (1.34, 1.9):
-            k.weld(H, (x, y0, z), (x, y1, z))
-    # sand-shield rails and fenders
-    for sx in S:
-        k.bar(H, (sx * 1.3, 2.15, 1.21), (sx * 1.3, -3.0, 1.21), 0.04, 0.03, mat="paint")
-        k.box(H, (0.45, 0.6, 0.012), (sx * 1.07, 2.44, 1.2), rot=(-0.18, 0, 0), bevel=0.003)
-        k.box(H, (0.45, 0.42, 0.012), (sx * 1.07, -3.18, 1.2), rot=(0.12, 0, 0), bevel=0.003)
-    # engine deck: access doors, fuel caps, grille, tools
-    for sx in S:
-        k.box(H, (0.86, 1.06, 0.016), (sx * 0.47, -1.82, 1.988), bevel=0.004)
-        for y in (-1.42, -2.22):
-            k.cyl_y(H, 0.022, 0.14, (sx * 0.06, y, 2.0), mat="steel", segs=10)
-        k.bar(H, (sx * 0.47 - 0.1, -1.55, 2.01), (sx * 0.47 + 0.1, -1.55, 2.01), 0.018, 0.018)
-        for y in (-1.05, -2.5):
-            k.cyl(H, 0.07, 0.035, (sx * 1.07, y, 1.995), mat="steel", segs=20)
-    k.box(H, (2.2, 0.36, 0.03), (0, -2.66, 1.985), bevel=0.006)
-    for i in range(12):
-        x = -0.99 + i * 0.18
-        k.box(H, (0.025, 0.3, 0.04), (x, -2.66, 2.0), rot=(0, 0.6, 0), mat="dark", bevel=0)
-    k.strut(H, (-1.12, -1.25, 2.02), (-1.12, -2.25, 2.02), 0.016, mat="paint")  # shovel
-    k.box(H, (0.2, 0.28, 0.02), (-1.12, -2.4, 2.01), bevel=0.004, mat="steel")
-    k.strut(H, (1.12, -1.2, 2.02), (1.12, -2.85, 2.02), 0.014, mat="steel")  # crowbar
-    k.strut(H, (0.95, -1.2, 2.02), (0.95, -2.05, 2.02), 0.017, mat="paint")  # axe
-    k.box(H, (0.06, 0.18, 0.025), (0.95, -1.2, 2.02), mat="steel", bevel=0.004)
-    for y in (-1.5, -2.0):
-        for x in (-1.12, 1.12, 0.95):
-            k.box(H, (0.06, 0.04, 0.04), (x, y, 2.02), mat="steel", bevel=0.004)
-    # rear plate: engine doors, deflector, lights, pintle
-    rear = lambda z: -3.02 + (z - 1.22) * 0.16 / 0.76  # noqa: E731
-    r_rot = (-math.atan(0.16 / 0.76), 0, 0)
-    for sx in S:
-        k.box(H, (0.9, 0.014, 0.58), (sx * 0.48, rear(1.6) - 0.008, 1.6), rot=r_rot, bevel=0.004)
-        k.box(H, (0.1, 0.06, 0.07), (sx * 1.0, rear(1.86) - 0.04, 1.86), mat="steel", bevel=0.01)
-        k.box(H, (0.07, 0.012, 0.045), (sx * 1.0, rear(1.86) - 0.072, 1.86), mat="dark", bevel=0)
-        k.bar(H, (sx * 0.95, -3.0, 1.21), (sx * 0.88, -2.72, 0.47), 0.08, 0.1)  # idler arm
-    k.hull(H, [(sx * 1.0, y, z) for sx in S for y, z in [(-3.0, 1.21), (-3.2, 1.13), (-3.26, 0.98), (-3.13, 0.9), (-2.98, 0.95)]], bevel=0.012, smooth=50)
-    k.box(H, (0.16, 0.16, 0.12), (0, -3.05, 0.8), mat="steel", bevel=0.02)
-    k.cyl(H, 0.05, 0.18, (0, -3.15, 0.8), mat="steel", segs=14)
-
-    # ---- fittings: bolted housing flange, lifting eyes, siren, hinges, welds
-    k.box(H, (1.86, 0.06, 0.035), (0, 2.17, 1.258), mat="cast", bevel=0.01)
-    k.bolts(H, [(x / 10, 2.17, 1.28) for x in range(-9, 10, 1)], "z", r=0.02, h=0.022)
-    for sx in S:
-        k.bolts(H, [(sx * 0.875, y, z) for y, z in ((2.3, 1.15), (2.55, 1.08), (2.75, 0.95), (2.88, 0.78))], "x", r=0.02, h=0.03)
-        k.eye(H, (sx * 1.15, 1.2, 1.99), "z")
-        k.eye(H, (sx * 1.16, -2.8, 1.99), "z")
-        for y in (-1.45, -2.2):
-            k.cyl_y(H, 0.025, 0.12, (sx * 0.92, y, 2.0), mat="steel", segs=10)
-        k.weld(H, (sx * 1.28, -0.45, 1.22), (sx * 1.28, -0.45, 1.98))
-        k.weld(H, (sx * 1.28, -2.86, 1.98), (sx * 1.28, -3.02, 1.22))
-        k.bolts(H, [(sx * 1.32, y / 10, 1.21) for y in range(-28, 21, 4)], "x", r=0.014, h=0.012)
-    k.cyl_y(H, 0.075, 0.2, (0, 2.0, gl(2.0) + 0.1), mat="steel", segs=20)  # siren
-    k.cyl_y(H, 0.06, 0.012, (0, 2.105, gl(2.0) + 0.1), mat="dark", segs=20, bevel=0)
-    k.box(H, (0.05, 0.08, 0.08), (0, 1.95, gl(1.95) + 0.04), mat="steel", bevel=0.006)
-    # tow cable along the left sponson with eye loops and clamps
-    cz = 1.82
-    k.strut(H, (-1.305, -0.15, cz), (-1.305, -2.6, cz), 0.022, mat="steel", segs=10)
-    for y in (-0.15, -2.6):
-        k.ring(H, 0.07, 0.018, (-1.305, y + (0.07 if y > -1 else -0.07), cz), rot=(0, PI / 2, 0), mat="steel")
-    for y in (-0.6, -1.4, -2.2):
-        k.box(H, (0.04, 0.05, 0.08), (-1.3, y, cz), mat="paint", bevel=0.006)
-    # bedroll and tarpaulin roll strapped across the grille, crew kit bags
-    k.cyl_x(H, 0.15, 1.7, (0, -2.5, 2.13), mat="canvas", segs=28, bevel=0.03, scale=(0.85, 1, 1))
-    for x in (-0.6, 0.0, 0.6):
-        k.ring(H, 0.152, 0.012, (x, -2.5, 2.13), rot=(0, PI / 2, 0), mat="rubber", segs=28, sides=4)
-    for x, y, w in ((-0.55, -2.15, 0.42), (0.5, -2.12, 0.36)):
-        k.box(H, (w, 0.3, 0.22), (x, y, 2.1), mat="canvas", bevel=0.07, segs=3)
-        k.bar(H, (x - w / 2, y, 2.21), (x + w / 2, y, 2.21), 0.04, 0.008, mat="rubber")
-    # two jerrycans racked over the exhaust deflector
-    for x in (-0.62, 0.62):
-        k.box(H, (0.17, 0.34, 0.46), (x, -3.12, 1.45), mat="paint", bevel=0.02)
-        for sy in (-1, 1):
-            k.bar(H, (x + sy * 0.086, -3.25, 1.27), (x + sy * 0.086, -2.99, 1.63), 0.008, 0.02, mat="paint")
-            k.bar(H, (x + sy * 0.086, -2.99, 1.27), (x + sy * 0.086, -3.25, 1.63), 0.008, 0.02, mat="paint")
-        for dy in (-0.06, 0.0, 0.06):
-            k.bar(H, (x, -3.12 + dy, 1.68), (x, -3.12 + dy, 1.72), 0.03, 0.012, mat="paint")
-        k.cyl(H, 0.03, 0.05, (x, -3.0, 1.69), mat="steel", segs=12)
-        k.bar(H, (x - 0.11, -3.29, 1.3), (x + 0.11, -3.29, 1.3), 0.025, 0.025, mat="steel")
-        k.bar(H, (x - 0.11, -3.29, 1.58), (x + 0.11, -3.29, 1.58), 0.025, 0.025, mat="steel")
-
-    # ---- markings: bridge-class discs and a crew-painted name; no national or unit insignia
-    gn = (0, math.sin(tilt), math.cos(tilt))
-    dy = 1.56
-    base = (-0.98, dy, gl(dy))
-    k.disc(H, 0.1, [base[i] + gn[i] * 0.004 for i in range(3)], gn, "mark_yellow")
-    k.decal(H, "30", 0.1, [base[i] + gn[i] * 0.0075 for i in range(3)], gn, "mark_black")
-    rn = (0, -math.cos(math.atan(0.16 / 0.76)), math.sin(math.atan(0.16 / 0.76)))
-    rb = (-0.3, rear(1.8), 1.8)  # on the left engine door, above the jerrycan
-    k.disc(H, 0.1, [rb[i] + rn[i] * 0.019 for i in range(3)], rn, "mark_yellow")
-    k.decal(H, "30", 0.1, [rb[i] + rn[i] * 0.0225 for i in range(3)], rn, "mark_black")
-    for sx in S:
-        k.decal(H, "BRAMBLE", 0.17, (sx * 1.2845, -1.55, 1.5), (sx, 0, 0), "mark_white")
-
-    # running gear: three VVSS bogies per side, return rollers, idler
-    RG = "gear"
-    bogies = (1.62, 0.0, -1.62)
-    wheel_r, link_half = 0.254, 0.0375
-    wheel_z = 0.075 + wheel_r
-    roll = []
-    for sx in S:
-        for yb in bogies:
-            k.box(RG, (0.34, 0.5, 0.36), (sx * 0.99, yb, 0.8), bevel=0.03, mat="cast")
-            k.box(RG, (0.08, 0.3, 0.06), (sx * 1.0, yb - 0.32, 0.93), bevel=0.01)
-            k.box(RG, (0.12, 0.52, 0.025), (sx * xt, yb, 0.99), mat="steel", bevel=0.008)  # track skid
-            k.bolts(RG, [(sx * 1.165, yb + dy, z) for dy in (-0.17, 0.17) for z in (0.7, 0.9)], "x", r=0.022, h=0.025)
-            k.bolts(RG, [(sx * 0.83, yb + dy, z) for dy in (-0.2, 0, 0.2) for z in (0.68, 0.92)], "x", r=0.02, h=0.025)
-            for i in range(4):
-                k.cyl(RG, 0.075, 0.036, (sx * xt, yb, 0.47 + i * 0.045), mat="steel", segs=16, bevel=0.006)
-            for dy in (-1, 1):
-                for dx in (-0.135, 0.135):
-                    k.bar(RG, (sx * xt + dx, yb + dy * 0.12, 0.66), (sx * xt + dx, yb + dy * 0.355, wheel_z), 0.04, 0.075, mat="paint")
-            ry = yb - 0.36
-            k.lathe(RG, [(0.07, -0.1), (0.115, -0.1), (0.115, 0.1), (0.07, 0.1)], 28, loc=(sx * xt, ry, 0.92), rot=(0, PI / 2, 0), mat="rubber", closed=True)
-            k.cyl_x(RG, 0.075, 0.22, (sx * xt, ry, 0.92), mat="steel", segs=20)
-            roll.append((ry, 0.92, 0.115 + link_half))
-    k.realise(RG, "running_gear", {"dirt": 0.55})
-
-    # spinning wheels (one mesh each, instanced per position)
-    road_wheel_dual(k, "roadwheel", wheel_r, 0.115, ribs=5)
-    rw = k.realise("roadwheel", "roadwheel_mesh", {"dirt": 0.8})
-    sprocket(k, "sprocket", 0.32, 13, 0.11)
-    sp = k.realise("sprocket", "sprocket_mesh", {"dirt": 0.6})
-    road_wheel_dual(k, "idler", 0.24, 0.11, tyre=0.03, steel_rim=True, bolts=8)
-    idl = k.realise("idler", "idler_mesh", {"dirt": 0.7})
-    wheels = []
-    circles = [(2.53, 0.8, 0.32), (-2.72, 0.45, 0.24 + link_half)] + list({(y, z, r) for y, z, r in roll if True})
-    i = 0
-    for yb in bogies:
-        for dy in (-0.355, 0.355):
-            circles.append((yb + dy, wheel_z, wheel_r + link_half))
-            wheels.append((rw, (yb + dy, wheel_z), wheel_r))
-    wheels.append((sp, (2.53, 0.8), 0.32))
-    wheels.append((idl, (-2.72, 0.45), 0.24))
-
-    # link template
-    k.add("link", link_bm(track_w, pitch, "sherman"), "rubber", 0.0)
-    link = k.realise("link", "track_link", {"dirt": 1.0})
-
-    # turret: cast shell lofted through superellipse sections
-    T = "turret"
-    # upright cast walls with a broad flat roof, not a dome
-    rings = [(1.99, 0.95, 0.9, 1.2), (2.08, 0.99, 0.95, 1.27), (2.3, 1.0, 0.96, 1.3), (2.5, 0.985, 0.93, 1.27),
-             (2.62, 0.95, 0.87, 1.21), (2.7, 0.89, 0.79, 1.12), (2.745, 0.81, 0.7, 1.02), (2.76, 0.76, 0.64, 0.96)]
-    k.add(T, C.bm_loft([C.superellipse(z, hx, f, r, 2.9, 80, cy=-0.04) for z, hx, f, r in rings]), "cast", 0.0, smooth=50)
-    # casting parting line round the wall and a weld fillet at the ring
-    k.add(T, C.bm_loft([C.superellipse(z, hx, f, r, 2.9, 80, cy=-0.04) for z, hx, f, r in
-                        [(2.395, 1.0, 0.955, 1.295), (2.405, 1.006, 0.961, 1.301), (2.415, 1.0, 0.955, 1.295)]]), "cast", 0.0, smooth=70)
-    # rotor shield: a curved cast plate following the turret face
-    pts = []
-    for deg in range(-34, 35, 4):
-        a = math.radians(deg)
-        for R in (0.9, 1.0):
-            for z in (2.12, 2.58):
-                inset = 0.02 if z > 2.5 else 0.0
-                pts.append((math.sin(a) * (R - inset), -0.04 + math.cos(a) * (R - inset), z))
-    k.hull(T, pts, mat="cast", bevel=0.025, segs=3, smooth=50)
-    k.cyl(T, 0.94, 0.07, (0, 0, 1.97), mat="paint", segs=64)
-    # commander's split hatch, loader's hatch, periscopes, ventilator
-    roof = 2.76
-    # commander's split hatch: raised ring, two half doors, hinges, handles
-    hx_, hy_ = 0.32, -0.3
-    k.cyl(T, 0.3, 0.08, (hx_, hy_, roof - 0.005), mat="cast", segs=48, bevel=0.012)
-    k.ring(T, 0.29, 0.012, (hx_, hy_, roof + 0.035), mat="paint", segs=48)
-    for sy in S:
-        pts = []
-        for i in range(25):
-            a = PI * i / 24
-            for z in (roof + 0.035, roof + 0.062):
-                pts.append((hx_ + math.cos(a) * 0.262, hy_ + sy * (0.006 + math.sin(a) * 0.262), z))
-        k.hull(T, pts, mat="paint", bevel=0.006)
-        k.bar(T, (hx_ - 0.08, hy_ + sy * 0.13, roof + 0.075), (hx_ + 0.08, hy_ + sy * 0.13, roof + 0.075), 0.016, 0.016, mat="steel")
-        for x in (hx_ - 0.08, hx_ + 0.08):
-            k.box(T, (0.016, 0.016, 0.03), (x, hy_ + sy * 0.13, roof + 0.065), mat="steel", bevel=0.003)
-        k.cyl_x(T, 0.02, 0.16, (hx_, hy_ + sy * 0.25, roof + 0.05), mat="steel", segs=10)
-    # loader's oval hatch with hinge and handle
-    k.cyl(T, 0.2, 0.05, (-0.34, -0.12, roof + 0.005), scale=(1.0, 1.35, 1.0), mat="paint", segs=40, bevel=0.008)
-    k.ring(T, 0.19, 0.01, (-0.34, -0.12, roof + 0.03), mat="paint", segs=40)
-    k.cyl_x(T, 0.022, 0.22, (-0.34, -0.42, roof + 0.03), mat="steel", segs=10)
-    k.bar(T, (-0.4, 0.02, roof + 0.05), (-0.28, 0.02, roof + 0.05), 0.016, 0.016, mat="steel")
-    # rotating periscopes: armoured base, head and guard bars
-    for x, y in ((0.3, 0.3), (-0.34, 0.32)):
-        k.cyl(T, 0.1, 0.04, (x, y, roof), mat="cast", segs=24, bevel=0.008)
-        k.box(T, (0.12, 0.2, 0.1), (x, y, roof + 0.07), bevel=0.012)
-        k.box(T, (0.1, 0.012, 0.05), (x, y + 0.104, roof + 0.08), mat="dark", bevel=0)
-        k.box(T, (0.16, 0.035, 0.12), (x, y + 0.15, roof + 0.07), bevel=0.008)
-        for dx in (-0.08, 0.08):
-            k.strut(T, (x + dx, y - 0.1, roof + 0.01), (x + dx, y + 0.14, roof + 0.16), 0.008, mat="paint", segs=6)
-    # ventilator dome, smoke mortar, antenna, pistol port, lifting eyes, grab rails
-    k.cyl(T, 0.15, 0.03, (0.0, -0.74, roof), mat="cast", segs=32)
-    k.add(T, C.bm_sphere(0.12, (0.0, -0.74, roof + 0.02), (1, 1, 0.55)), "cast", 0.0)
-    for i in range(8):
-        a = 2 * PI * i / 8
-        k.box(T, (0.012, 0.035, 0.02), (math.cos(a) * 0.12, -0.74 + math.sin(a) * 0.12, roof + 0.03), rot=(0, 0, a), mat="dark", bevel=0)
-    k.cyl(T, 0.045, 0.17, (-0.62, 0.34, roof + 0.06), rot=(-0.75, 0.25, 0), mat="steel", segs=16)
-    k.cyl(T, 0.065, 0.05, (-0.62, 0.28, roof + 0.0), mat="cast", segs=20)
-    k.cyl(T, 0.06, 0.12, (-0.66, -0.92, roof - 0.08), mat="steel", segs=16)
-    k.cyl(T, 0.035, 0.08, (-0.66, -0.92, roof + 0.02), mat="dark", segs=12)
-    k.strut(T, (-0.66, -0.92, roof + 0.05), (-0.66, -0.98, 4.3), 0.006, mat="dark", segs=6)
-    k.cyl_x(T, 0.085, 0.06, (-0.99, -0.25, 2.3), mat="cast", segs=24)
-    k.cyl_x(T, 0.03, 0.04, (-1.03, -0.25, 2.3), mat="steel", segs=12)
-    for sx in S:
-        k.eye(T, (sx * 0.82, 0.32, 2.66), "x")
-        k.eye(T, (sx * 0.68, -0.98, 2.68), "x")
-        k.strut(T, (sx * 0.97, -0.55, 2.4), (sx * 0.97, -0.95, 2.38), 0.014, mat="steel", segs=8)
-        for y in (-0.55, -0.95):
-            k.strut(T, (sx * 0.97, y, 2.4 - (0.02 if y < -0.7 else 0)), (sx * 0.93, y, 2.4 - (0.02 if y < -0.7 else 0)), 0.012, mat="steel", segs=8)
-    # .50 calibre M2 on the commander's pintle: receiver, cradle, jacketed barrel, grips, ammo box
-    px, py = 0.32, -0.62
-    k.cyl(T, 0.028, 0.3, (px, py, roof + 0.13), mat="steel", segs=12)
-    k.box(T, (0.06, 0.12, 0.06), (px, py + 0.04, roof + 0.29), mat="steel", bevel=0.006)
-    k.box(T, (0.1, 0.4, 0.13), (px, py + 0.1, roof + 0.36), mat="steel", bevel=0.01)
-    k.box(T, (0.11, 0.16, 0.03), (px, py + 0.18, roof + 0.44), mat="steel", bevel=0.006)
-    k.lathe(T, [(0, 0), (0.033, 0), (0.033, 0.3), (0.026, 0.32), (0.022, 0.32), (0.022, 1.08), (0.028, 1.1), (0.028, 1.15), (0.012, 1.15), (0, 1.12)],
-            20, loc=(px, py + 0.3, roof + 0.36), rot=(-PI / 2, 0, 0), mat="steel")
-    for i in range(6):
-        k.box(T, (0.07, 0.025, 0.01), (px, py + 0.34 + i * 0.045, roof + 0.392), mat="dark", bevel=0)
-    for dx in (-0.045, 0.045):
-        k.strut(T, (px + dx, py - 0.1, roof + 0.36), (px + dx, py - 0.2, roof + 0.3), 0.014, mat="dark", segs=8)
-    k.box(T, (0.1, 0.27, 0.18), (px + 0.14, py + 0.1, roof + 0.33), mat="paint", bevel=0.008)
-    k.box(T, (0.06, 0.02, 0.012), (px + 0.14, py + 0.1, roof + 0.428), mat="steel", bevel=0.002)
-    for sx in S:  # fictional turret number
-        k.decal(T, "21", 0.26, (sx * 1.008, 0.08, 2.2), (sx, 0, 0), "mark_white")
-
-    # gun, mantlet and coax on the elevation pivot
-    G = "gun"
-    tz, ty = 2.38, 0.30
-    pts = []
-    for deg in range(-21, 22, 3):
-        a = math.radians(deg)
-        for R in (0.7, 0.79):
-            for sx in S:
-                w = 0.36 - 0.03 * (abs(deg) / 21) ** 2
-                pts.append((sx * w, ty + R * math.cos(a), tz + R * math.sin(a)))
-    k.hull(G, pts, mat="cast", bevel=0.03, segs=3, smooth=40)
-    k.cyl_y(G, 0.105, 0.3, (0, 1.2, tz), mat="cast", segs=32)
-    barrel = [(0, 0), (0.076, 0), (0.07, 0.05), (0.064, 1.2), (0.058, 2.15), (0.078, 2.18), (0.078, 2.42), (0.06, 2.45),
-              (0.06, 2.58), (0.064, 2.6), (0.0375, 2.6), (0.0375, 2.45), (0, 2.45)]
-    k.lathe(G, barrel, 32, loc=(0, 1.35, tz), rot=(-PI / 2, 0, 0), mat="paint", smooth=40)
-    k.cyl_y(G, 0.0374, 0.004, (0, 1.35 + 2.452, tz), mat="dark", segs=20, bevel=0)
-    k.strut(G, (0.22, 1.02, tz - 0.05), (0.22, 1.24, tz - 0.05), 0.016, mat="dark")
-    k.cyl_y(G, 0.03, 0.04, (-0.22, 1.09, tz + 0.1), mat="dark", segs=14, bevel=0)
-
-    return dict(
-        xt=xt, trunnion=(ty, tz), muzzle=1.35 + 2.6, ring_z=1.98, circles=circles, wheels=wheels,
-        link=link, pitch=pitch,
-    )
 
 
 # ------------------------------------------------------------ german shared parts
@@ -760,20 +435,22 @@ def build_panzer(k):
     G = "gun"
     ty, tz = 0.62, 2.24
     k.box(G, (0.64, 0.34, 0.42), (0, ty + 0.25, tz), mat="cast", bevel=0.07, segs=4)
-    k.cyl_y(G, 0.11, 0.1, (0, ty + 0.45, tz), mat="cast", segs=28)
+    # cast recoil sleeve standing out of the mantlet round the barrel
+    k.lathe(G, [(0.0, 0.0), (0.128, 0.0), (0.128, 0.03), (0.118, 0.05), (0.112, 0.25), (0.1, 0.29), (0.0, 0.29)], 32,
+            loc=(0, ty + 0.4, tz), rot=(-PI / 2, 0, 0), mat="cast", smooth=45)
     k.cyl_y(G, 0.035, 0.02, (0.2, ty + 0.425, tz - 0.04), mat="dark", segs=12, bevel=0)
     k.strut(G, (0.2, ty + 0.42, tz - 0.04), (0.2, ty + 0.5, tz - 0.04), 0.014, mat="dark")
     k.box(G, (0.09, 0.05, 0.06), (-0.2, ty + 0.41, tz + 0.08), mat="cast", bevel=0.012)
     k.cyl_y(G, 0.022, 0.01, (-0.2, ty + 0.437, tz + 0.075), mat="dark", segs=12, bevel=0)
     b0 = ty + 0.42
-    barrel = [(0, 0), (0.11, 0), (0.11, 0.12), (0.085, 0.14), (0.08, 0.5), (0.068, 0.52), (0.062, 0.6), (0.054, 3.12), (0.058, 3.14),
-              (0.098, 3.15), (0.098, 3.28), (0.066, 3.29), (0.066, 3.37), (0.103, 3.38), (0.103, 3.52), (0.085, 3.56), (0.04, 3.56), (0.04, 3.4), (0, 3.4)]
+    barrel = [(0, 0), (0.11, 0), (0.11, 0.12), (0.085, 0.14), (0.08, 0.5), (0.068, 0.52), (0.062, 0.6), (0.054, 2.52), (0.058, 2.54),
+              (0.098, 2.55), (0.098, 2.68), (0.066, 2.69), (0.066, 2.77), (0.103, 2.78), (0.103, 2.92), (0.085, 2.96), (0.04, 2.96), (0.04, 2.8), (0, 2.8)]
     k.lathe(G, barrel, 32, loc=(0, b0, tz), rot=(-PI / 2, 0, 0), mat="paint", smooth=40)
     for sz in S:
-        k.box(G, (0.08, 0.1, 0.04), (0, b0 + 3.33, tz + sz * 0.082), mat="paint", bevel=0.006)
-    k.cyl_y(G, 0.0395, 0.004, (0, b0 + 3.402, tz), mat="dark", segs=20, bevel=0)
+        k.box(G, (0.08, 0.1, 0.04), (0, b0 + 2.73, tz + sz * 0.082), mat="paint", bevel=0.006)
+    k.cyl_y(G, 0.0395, 0.004, (0, b0 + 2.802, tz), mat="dark", segs=20, bevel=0)
 
-    return dict(xt=xt, trunnion=(ty, tz), muzzle=b0 + 3.56, ring_z=1.8, circles=circles, wheels=wheels, link=link, pitch=pitch)
+    return dict(xt=xt, trunnion=(ty, tz), muzzle=b0 + 2.96, ring_z=1.8, circles=circles, wheels=wheels, link=link, pitch=pitch)
 
 
 # ------------------------------------------------------------ tiger I E
@@ -951,15 +628,18 @@ def build_tiger(k):
     k.add(T, C.bm_loft([tiger_ring(1.93), tiger_ring(2.7), tiger_ring(2.73, 0.015), tiger_ring(roof, 0.04)]), Z, 0.0, smooth=50)
     k.box(T, (2.06, 0.14, 0.8), (0, 0.99, 2.33), mat=Z, bevel=0.015)
     k.cyl(T, 0.98, 0.05, (0, 0, 1.92), mat=Z, segs=64)
-    # drum cupola with vision slits on the left rear
+    # low cast cupola (1944 production): seven armoured episcopes, pivoting lid, AA ring
     cx, cy = -0.6, -0.48
-    k.cyl(T, 0.37, 0.05, (cx, cy, roof + 0.02), mat=Z, segs=48)
-    k.cyl(T, 0.33, 0.28, (cx, cy, roof + 0.18), mat="cast", segs=48, bevel=0.015)
-    for i in range(6):
-        a = 2 * PI * i / 6 + PI / 2
-        k.box(T, (0.14, 0.012, 0.03), (cx + math.cos(a) * 0.333, cy + math.sin(a) * 0.333, roof + 0.2), rot=(0, 0, a - PI / 2), mat="dark", bevel=0)
-    k.cyl(T, 0.3, 0.05, (cx, cy, roof + 0.34), mat="paint", segs=40, bevel=0.012)
-    k.box(T, (0.16, 0.1, 0.06), (cx, cy - 0.32, roof + 0.33), mat="steel", bevel=0.01)
+    k.cyl(T, 0.37, 0.04, (cx, cy, roof + 0.015), mat=Z, segs=48)
+    k.lathe(T, [(0.0, 0.03), (0.345, 0.03), (0.34, 0.1), (0.315, 0.17), (0.3, 0.2), (0.0, 0.2)], 48, loc=(cx, cy, roof), mat="cast", smooth=50)
+    for i in range(7):
+        a = 2 * PI * i / 7 + PI / 2
+        c, s_ = math.cos(a), math.sin(a)
+        k.box(T, (0.15, 0.07, 0.07), (cx + c * 0.31, cy + s_ * 0.31, roof + 0.13), rot=(0, 0, a - PI / 2), mat="cast", bevel=0.012)
+        k.box(T, (0.11, 0.012, 0.03), (cx + c * 0.348, cy + s_ * 0.348, roof + 0.13), rot=(0, 0, a - PI / 2), mat="dark", bevel=0)
+    k.cyl(T, 0.27, 0.035, (cx, cy, roof + 0.215), mat="paint", segs=40, bevel=0.01)
+    k.box(T, (0.14, 0.12, 0.05), (cx, cy - 0.3, roof + 0.21), mat="steel", bevel=0.01)
+    k.ring(T, 0.36, 0.012, (cx, cy, roof + 0.205), mat="steel", segs=48)
     # loader's hatch, ventilator, crane sockets, smoke dischargers
     k.cyl(T, 0.25, 0.04, (0.5, -0.1, roof + 0.02), mat="paint", segs=40, bevel=0.01)
     k.cyl_x(T, 0.022, 0.2, (0.5, -0.36, roof + 0.04), mat="steel", segs=10)
@@ -1013,17 +693,19 @@ def build_tiger(k):
     k.cyl_y(G, 0.03, 0.006, (0.4, ty + 0.407, tz + 0.06), mat="dark", segs=12, bevel=0)
     k.strut(G, (0.4, ty + 0.4, tz + 0.06), (0.4, ty + 0.46, tz + 0.06), 0.013, mat="dark")
     b0 = ty + 0.5
-    barrel = [(0, 0), (0.15, 0), (0.15, 0.1), (0.11, 0.12), (0.105, 0.55), (0.09, 0.58), (0.085, 0.7), (0.072, 3.38), (0.076, 3.4),
-              (0.135, 3.42), (0.135, 3.58), (0.09, 3.59), (0.09, 3.68), (0.14, 3.69), (0.14, 3.86), (0.12, 3.9), (0.046, 3.9), (0.046, 3.7), (0, 3.7)]
+    barrel = [(0, 0), (0.15, 0), (0.15, 0.1), (0.11, 0.12), (0.105, 0.55), (0.09, 0.58), (0.085, 0.7), (0.072, 3.23), (0.076, 3.25),
+              (0.135, 3.27), (0.135, 3.43), (0.09, 3.44), (0.09, 3.53), (0.14, 3.54), (0.14, 3.71), (0.12, 3.75), (0.046, 3.75), (0.046, 3.55), (0, 3.55)]
     k.lathe(G, barrel, 36, loc=(0, b0, tz), rot=(-PI / 2, 0, 0), mat="paint", smooth=40)
     for sz in S:
-        k.box(G, (0.11, 0.12, 0.05), (0, b0 + 3.635, tz + sz * 0.113), mat="paint", bevel=0.008)
-    k.cyl_y(G, 0.0455, 0.004, (0, b0 + 3.702, tz), mat="dark", segs=20, bevel=0)
+        k.box(G, (0.11, 0.12, 0.05), (0, b0 + 3.485, tz + sz * 0.113), mat="paint", bevel=0.008)
+    k.cyl_y(G, 0.0455, 0.004, (0, b0 + 3.552, tz), mat="dark", segs=20, bevel=0)
 
-    return dict(xt=xt, trunnion=(ty, tz), muzzle=b0 + 3.9, ring_z=1.92, circles=circles, wheels=wheels, link=link, pitch=pitch)
+    return dict(xt=xt, trunnion=(ty, tz), muzzle=b0 + 3.75, ring_z=1.92, circles=circles, wheels=wheels, link=link, pitch=pitch)
 
 
-BUILDERS = {"sherman": build_sherman, "panzer": build_panzer, "tiger": build_tiger}
+import sherman  # noqa: E402  (M4A4 Sherman V, rebuilt from Hunnicutt's numbers)
+
+BUILDERS = {"sherman": sherman.build, "panzer": build_panzer, "tiger": build_tiger}
 
 
 # ------------------------------------------------------------ assembly
@@ -1104,4 +786,5 @@ def main():
     print("[tank-art] " + json.dumps(stats))
 
 
-main()
+if __name__ == "__main__":
+    main()

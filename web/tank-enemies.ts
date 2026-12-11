@@ -237,16 +237,138 @@ function stepDeployment(
   enemy.phase = "patrolling";
 }
 
+/** Our tank as the enemy crews see it, with the bearing of our gun. */
+export interface Opponent extends Vehicle {
+  yaw: number;
+  speed: number;
+}
+export interface OpponentGun {
+  /** World bearing the main gun is laid on. */
+  bearing: number;
+  /** A round is in the chamber. */
+  loaded: boolean;
+}
+
+const T = ENEMY_RULES.tactics;
+const LIMIT = 38;
+const clampField = (v: number) => Math.max(-LIMIT, Math.min(LIMIT, v));
+const bearing = (
+  from: { x: number; z: number },
+  to: { x: number; z: number },
+) => Math.atan2(to.x - from.x, -(to.z - from.z));
+
+/**
+ * The opening encounter (ids under 100) and a practice round keep the single
+ * straight approach; later waves fan out so they come at us from the front
+ * and both flanks.
+ */
+function slot(e: EnemyTarget) {
+  if (e.id < 100 || e.id >= 1000) return 0;
+  return [0, -1, 1, 2, -2][(e.id % 100) % 5];
+}
+
+/** Where our tank will be when a shell fired after `wait` seconds reaches it. */
+function lead(e: EnemyTarget, tank: Opponent, wait: number) {
+  const vx = Math.sin(tank.yaw) * tank.speed,
+    vz = -Math.cos(tank.yaw) * tank.speed;
+  let t =
+    wait + Math.hypot(tank.x - e.x, tank.z - e.z) / ENEMY_RULES.projectileSpeed;
+  let x = tank.x,
+    z = tank.z;
+  for (let i = 0; i < 3; i++) {
+    x = clampField(tank.x + vx * t);
+    z = clampField(tank.z + vz * t);
+    t = wait + Math.hypot(x - e.x, z - e.z) / ENEMY_RULES.projectileSpeed;
+  }
+  return { x, z };
+}
+
+/** The far side of cover `c` from our tank: a spot it hides the crew from us. */
+function behind(e: EnemyTarget, tank: Pick<Vehicle, "x" | "z">, c: Box) {
+  const ux = c.x - tank.x,
+    uz = c.z - tank.z,
+    length = Math.hypot(ux, uz);
+  if (length < 1) return undefined;
+  const dx = ux / length,
+    dz = uz / length;
+  const edge = Math.min(
+    Math.abs(c.width / 2 / (Math.abs(dx) > 1e-6 ? dx : 1e-6)),
+    Math.abs(c.depth / 2 / (Math.abs(dz) > 1e-6 ? dz : 1e-6)),
+  );
+  const reach = edge + Math.hypot(e.width, e.depth) / 2 + 0.8;
+  const x = c.x + dx * reach,
+    z = c.z + dz * reach;
+  if (Math.abs(x) > LIMIT || Math.abs(z) > LIMIT) return undefined;
+  return intersection([x, 2.4, z], [tank.x, 2.4, tank.z], c) === undefined
+    ? undefined
+    : { x, z };
+}
+
+/** Nearest hiding place it can drive to within `reach` metres. */
+function hidingPlace(
+  e: EnemyTarget,
+  tank: Pick<Vehicle, "x" | "z">,
+  cover: readonly Box[],
+  reach: number,
+) {
+  let best: { x: number; z: number; cover: number; d: number } | undefined;
+  cover.forEach((c, i) => {
+    const spot = behind(e, tank, c);
+    if (!spot) return;
+    const d = Math.hypot(spot.x - e.x, spot.z - e.z);
+    if (d <= reach && (!best || d < best.d)) best = { ...spot, cover: i, d };
+  });
+  return best;
+}
+
+/** A spot `distance` metres to one side of the line from our tank. */
+function sidestep(
+  e: EnemyTarget,
+  tank: Pick<Vehicle, "x" | "z">,
+  cover: readonly Box[],
+  distance: number,
+) {
+  const b = bearing(tank, e);
+  const px = Math.cos(b),
+    pz = Math.sin(b);
+  for (const side of [e.side ?? 1, -(e.side ?? 1)]) {
+    const x = clampField(e.x + px * side * distance),
+      z = clampField(e.z + pz * side * distance);
+    const r = Math.hypot(e.width, e.depth) / 2;
+    if (
+      !cover.some(
+        (c) => intersection([e.x, 1, e.z], [x, 1, z], c, r) !== undefined,
+      )
+    ) {
+      e.side = -side;
+      return { x, z };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Enemy crews, run by the host. Each crew reads our tank only along its own
+ * line of sight (smoke and cover hide us; it then works from where it last
+ * saw us). It lays its gun where a moving tank will be when the shell gets
+ * there, announces the shot with the warning and keeps tracking through it,
+ * so a crew that holds its course is hit and one that brakes or swerves in
+ * time is missed. Later waves spread to come at us from several sides.
+ * Between shots a crew does not sit still: it reverses behind cover it can
+ * reach before it has reloaded and pulls out ready to fire, or shifts its
+ * position; with our loaded gun laid on it, or after a hit, it sidesteps.
+ */
 export function stepEnemies(
   b: EnemyBattle,
   enemies: EnemyTarget[],
-  tank: Vehicle,
+  tank: Opponent,
   cover: readonly Box[],
   dt: number,
   now: number,
   smoke: readonly SmokeCloud[],
   terrain?: TerrainHeightGrid,
   deployments?: readonly OccupationEnemy[],
+  gun?: OpponentGun,
 ) {
   if (b.failed || b.won) return;
   while (
@@ -277,15 +399,20 @@ export function stepEnemies(
     const deployment =
       deployments?.[e.id - FIRST_OCCUPATION_ENEMY_ID]?.deployment;
     const playerRange = Math.hypot(tank.x - e.x, tank.z - e.z);
-    if (
+    const visible =
       !hiddenBySmoke &&
       !playerBlocked &&
-      (!deployment || playerRange < ENEMY_RULES.fireRange)
-    ) {
+      (!deployment || playerRange < ENEMY_RULES.fireRange);
+    // Occupation garrisons hold their post and fight plainly; the evasive tactics
+    // belong to the wave crews.
+    const tactical = deployments === undefined;
+    if (visible) {
       e.lastSeenX = tank.x;
       e.lastSeenZ = tank.z;
       e.lastSeenAt = now;
     }
+    const hurt = e.lastHp !== undefined && e.hp < e.lastHp;
+    e.lastHp = e.hp;
     const remembered = now - e.lastSeenAt <= LAST_SEEN_SECONDS;
     // Solid-cover flanking retains the encounter's original navigation contract.
     // Smoke instead removes the live player position from ALL aim/path decisions.
@@ -300,7 +427,18 @@ export function stepEnemies(
       stepDeployment(e, deployment, cover, dt, terrain);
       continue;
     }
-    const desired = Math.atan2(goal.x - e.x, -(goal.z - e.z));
+    // Lay the gun where a moving tank will be when the shell arrives.
+    const aim =
+      visible && tactical
+        ? lead(
+            e,
+            tank,
+            e.phase === "warning"
+              ? Math.max(0, e.fireAt - now)
+              : ENEMY_RULES.warning,
+          )
+        : goal;
+    const desired = bearing(e, aim);
     const searching = hiddenBySmoke && !remembered;
     const scan = searching
       ? Math.sin(
@@ -309,50 +447,130 @@ export function stepEnemies(
         ) * ENEMY_RULES.searchAmplitude
       : 0;
     const delta = angle(desired + scan - e.turretYaw);
-    if (e.phase !== "warning")
-      e.turretYaw +=
-        Math.sign(delta) *
-        Math.min(Math.abs(delta), dt * ENEMY_RULES.turn[e.kind]);
+    // Through the warning the gunner keeps tracking a target he can see.
+    const traverse =
+      e.phase !== "warning" ? 1 : visible && tactical ? T.warningTrack : 0;
+    e.turretYaw +=
+      Math.sign(delta) *
+      Math.min(Math.abs(delta), dt * ENEMY_RULES.turn[e.kind] * traverse);
     const blocked = hiddenBySmoke ? blockedTo(goal) : playerBlocked;
     if (e.phase !== "warning") {
+      // Our loaded gun laid on it, or a hit: sidestep out of the line.
+      // The commander needs a moment to notice; a quick gunner gets his shot.
+      const laid =
+        tactical &&
+        visible &&
+        !!gun?.loaded &&
+        Math.abs(angle(gun.bearing - bearing(tank, e))) < T.threatCone;
+      if (!laid) e.aimedSince = undefined;
+      else e.aimedSince ??= now;
+      const threatened =
+        e.aimedSince !== undefined && now - e.aimedSince >= T.notice;
       if (
-        distance >
-          (searching ? ENEMY_RULES.searchStop : ENEMY_RULES.fightingStop) ||
-        blocked
+        (threatened || hurt) &&
+        !searching &&
+        now >= (e.nextDodge ?? 0) &&
+        e.tactic?.kind !== "hide"
       ) {
-        const point = nextCoverWaypoint(e, goal, cover);
+        const spot = sidestep(e, tank, cover, T.dodge.distance);
+        if (spot) {
+          e.tactic = { kind: "dodge", ...spot, until: now + T.dodge.seconds };
+          e.nextDodge = now + T.dodge.seconds + T.dodge.rest;
+        }
+      }
+      const tactic = e.tactic && now < e.tactic.until ? e.tactic : undefined;
+      e.tactic = tactic;
+      if (tactic?.kind === "hide" && tactic.cover !== undefined) {
+        // The hiding place moves round the cover as our tank moves.
+        const c = cover[tactic.cover];
+        const spot = c && behind(e, tank, c);
+        if (spot) Object.assign(tactic, spot);
+        else e.tactic = undefined;
+      }
+      let destination: { x: number; z: number } | undefined;
+      let pace = 1;
+      if (e.tactic) {
+        destination = e.tactic;
+        if (e.tactic.kind === "dodge") pace = T.dodge.pace;
+      } else {
+        const range = searching
+          ? ENEMY_RULES.searchStop
+          : ENEMY_RULES.fightingStop;
+        const flank = slot(e);
+        if (flank !== 0 && !searching) {
+          // Work round to this crew's own side of us, then hold at range.
+          e.flank ??= bearing(tank, e) + flank * T.flankSpread;
+          const engage = T.engage[e.kind];
+          const spot = {
+            x: clampField(goal.x + Math.sin(e.flank) * engage),
+            z: clampField(goal.z - Math.cos(e.flank) * engage),
+          };
+          const there = Math.hypot(spot.x - e.x, spot.z - e.z) < 1.5;
+          if (!there && (distance > range || blocked)) destination = spot;
+          // On its spot but walled off from us: close in round the cover.
+          else if (blocked) destination = goal;
+        } else if (distance > range || blocked) destination = goal;
+      }
+      let moving = false;
+      if (destination) {
+        const point = nextCoverWaypoint(e, destination, cover);
         const dx = point[0] - e.x,
           dz = point[1] - e.z,
           length = Math.hypot(dx, dz);
         if (length > 0.05) {
-          const speed = ENEMY_RULES.speed[e.kind];
+          const speed = ENEMY_RULES.speed[e.kind] * pace;
           const step = Math.min(length, speed * dt);
           e.x += (dx / length) * step;
           e.z += (dz / length) * step;
           if (terrain) e.y = terrainHeightAt(terrain, e.x, e.z);
-          e.yaw = Math.atan2(dx, -dz);
-        }
-        e.phase = "approaching";
-      } else e.phase = now < e.readyAt ? "reloading" : "aiming";
+          // Reversing into cover keeps the front armour toward us.
+          const heading = Math.atan2(dx, -dz);
+          e.yaw =
+            e.tactic &&
+            e.tactic.kind !== "dodge" &&
+            Math.abs(angle(heading - bearing(e, tank))) > Math.PI / 2
+              ? heading + Math.PI
+              : heading;
+          moving = true;
+        } else if (e.tactic && e.tactic.kind !== "hide")
+          // Arrived; a hiding crew stays put until it is nearly reloaded.
+          e.tactic = undefined;
+      }
+      if (moving && !(e.tactic && now < e.readyAt)) e.phase = "approaching";
+      else e.phase = now < e.readyAt ? "reloading" : "aiming";
       if (hiddenBySmoke) e.phase = searching ? "searching" : "blind-fire";
     }
+    // Shots from several crews land apart, never all at once.
+    const clash = enemies.some(
+      (o) =>
+        o !== e &&
+        o.hp > 0 &&
+        o.phase === "warning" &&
+        Math.abs(o.fireAt - (now + ENEMY_RULES.warning)) < T.stagger,
+    );
     if (
       !blocked &&
       (!hiddenBySmoke || remembered) &&
       distance < ENEMY_RULES.fireRange &&
       Math.abs(delta) < ENEMY_RULES.alignment &&
       now >= e.readyAt &&
-      e.phase !== "warning"
+      e.phase !== "warning" &&
+      e.tactic?.kind !== "hide" &&
+      !clash
     ) {
       e.phase = "warning";
+      e.tactic = undefined;
       e.fireAt = now + ENEMY_RULES.warning;
       if (terrain)
         e.fireSlope = (aimHeight(goal) - eye[1]) / Math.max(1, distance);
     }
     if (e.phase === "warning" && now >= e.fireAt) {
-      // Commit to the announced heading. A moving crew can leave the shot line.
-      const dx = Math.sin(e.turretYaw),
-        dz = -Math.cos(e.turretYaw);
+      // Fire down the tracked heading; no gunner is perfect.
+      const yaw = tactical
+        ? e.turretYaw + Math.sin((b.shots + 1) * 12.9898 + e.id) * T.aimError
+        : e.turretYaw;
+      const dx = Math.sin(yaw),
+        dz = -Math.cos(yaw);
       const y = (e.y ?? 0) + 2.4;
       const vy = (e.fireSlope ?? 0) * ENEMY_RULES.projectileSpeed;
       e.flashUntil = now + FIRING_FEEDBACK.cannon;
@@ -382,6 +600,34 @@ export function stepEnemies(
         ENEMY_RULES.cooldown[e.kind] *
           (1 - (b.wave - 1) * ENEMY_RULES.waveCooldownReduction);
       e.phase = "reloading";
+      // Shoot and scoot: back into cover it can reach while reloading, out
+      // again just before it is ready; otherwise shift position.
+      const reload = e.readyAt - now;
+      const hide = tactical
+        ? hidingPlace(
+            e,
+            tank,
+            cover,
+            ENEMY_RULES.speed[e.kind] * Math.max(0, reload - T.hideMargin),
+          )
+        : undefined;
+      if (hide)
+        e.tactic = {
+          kind: "hide",
+          x: hide.x,
+          z: hide.z,
+          cover: hide.cover,
+          until: e.readyAt - T.leaveCover,
+        };
+      else if (tactical) {
+        const spot = sidestep(e, tank, cover, T.relocate);
+        if (spot)
+          e.tactic = {
+            kind: "relocate",
+            ...spot,
+            until: Math.min(e.readyAt - 0.5, now + 5),
+          };
+      }
     }
   }
   b.projectiles = b.projectiles.filter((p) => {

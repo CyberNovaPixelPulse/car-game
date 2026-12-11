@@ -111,6 +111,7 @@ test("the skin follows the crank handles without blocking the gunner's sight", a
         pitch: step % 2 ? -0.18 : 0.5,
         yawRate: 0.85 * Math.sin(step),
         pitchRate: 0.5 * Math.cos(step),
+        look: 0,
       },
       offset,
     );
