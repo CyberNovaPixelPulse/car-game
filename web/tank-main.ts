@@ -103,6 +103,8 @@ let warningAudio: AudioContext | undefined;
 let soundEnabled = true;
 const mechanicalAudio = new TankMechanicalAudio();
 const vehicleAudio = new TankVehicleAudio();
+// The gunner hears his accepted shot as the same recording as the crew.
+mechanicalAudio.voiceCannon = () => vehicleAudio.gunnerShot();
 let soundedShot = 0;
 let soundedStun = 0;
 let soundedDamage: number | undefined;

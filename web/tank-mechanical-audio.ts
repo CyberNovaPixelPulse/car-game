@@ -8,6 +8,12 @@ import type { TankState } from "./tank-core";
 
 /** Loader-only synthesized work cues (jam, machine gun, mode, calibration). Snapshot edges are cues, never rule clocks. */
 export class TankMechanicalAudio {
+  /**
+   * Voices the gunner's accepted shot with the crew's recorded cannon
+   * (TankVehicleAudio); returns false while that is not ready, and the
+   * synthesized blast stands in.
+   */
+  voiceCannon?: () => boolean;
   private cannonShots?: number;
   private cannonBuffer?: AudioBuffer;
   private ratchetBuffer?: AudioBuffer;
@@ -41,9 +47,11 @@ export class TankMechanicalAudio {
       enabled &&
       audio?.state === "running"
     ) {
-      if (this.cannonBuffer?.sampleRate !== audio.sampleRate)
-        this.cannonBuffer = cannonBlast(audio);
-      playBuffer(audio, this.cannonBuffer);
+      if (!this.voiceCannon?.()) {
+        if (this.cannonBuffer?.sampleRate !== audio.sampleRate)
+          this.cannonBuffer = cannonBlast(audio);
+        playBuffer(audio, this.cannonBuffer);
+      }
     }
     if (role !== "loader") return;
     const calibration = state.repair.calibration;

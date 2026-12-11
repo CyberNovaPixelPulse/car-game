@@ -696,6 +696,18 @@ export class TankVehicleAudio {
     }
   }
 
+  /**
+   * The gunner's own shot, cued by TankMechanicalAudio on the frame it is
+   * accepted: the recorded report the rest of the crew hear. False until the
+   * recording and the audio graph are ready.
+   */
+  gunnerShot() {
+    if (!this.graph || !this.context || !this.recorded.get("cannon"))
+      return false;
+    this.cannon(this.outside, this.context.currentTime);
+    return true;
+  }
+
   private cannon(outside: boolean, now: number) {
     const graph = this.graph!;
     if (this.recorded.get("cannon")) {
