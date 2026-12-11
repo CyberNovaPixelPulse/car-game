@@ -155,6 +155,10 @@ export class TracerRounds {
     this.mesh.renderOrder = 4;
   }
 
+  get flying() {
+    return this.rounds.length;
+  }
+
   /** Viewport size in drawing-buffer pixels. */
   setResolution(width: number, height: number) {
     this.material.uniforms.resolution.value.set(width, height);

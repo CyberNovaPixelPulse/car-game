@@ -512,6 +512,7 @@ export class BattleEffects {
   get busy() {
     return (
       this.glow.alive + this.smoke.alive + this.rings.alive > 0 ||
+      this.rounds.flying > 0 ||
       this.embers.length > 0 ||
       this.decals.length > 0 ||
       this.time - this.firedAt < 1.4 ||

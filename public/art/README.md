@@ -55,6 +55,8 @@ The SHA-256 of each file is in `manifest.tsv`. Only the photographs' luminance a
 
 `fx/glow.png` and `fx/smoke.png` come from `tools/fx/make_fx_textures.py` (numpy, no inputs): a 64-frame fireball flipbook, flame-petal flashes, glow, shock ring and spark streak (additive RGB), ray-marched lit smoke puffs and earth clods (straight alpha). Their cell layout is mirrored in `SPRITES` in `web/tank-battle-effects.ts`.
 
+`weapons/m2hb.glb` comes from `tools/blender/m2hb.py`: the loader's Browning M2HB on its roof pintle cradle at true scale (TM 9-1225 proportions), with the M2 ammunition can, a linked belt rising into the left-hand feedway and the right-hand retracting slide, baked to a 2K atlas with a small-arms version of the surface graph (Parkerized steel, walnut grips, olive drab cradle and can, brass and gilding-metal rounds). Nodes `muzzle`, `eject` and `charging_handle` drive `web/tank-m2-mount.ts`; `--preview out.png [--angle eye|side|right]` renders the loader's view or a three-quarter view without baking.
+
 ## Map
 
 `map/normandy.glb`, `map/foliage.glb` and `map/splat_{a,b}.png` are generated, not hand-edited. `npm run art:map` runs `tools/blender/build_map.sh`, which:

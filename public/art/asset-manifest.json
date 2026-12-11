@@ -345,6 +345,12 @@
       "public/art/interior/sherman_turret.glb"
     ]
   },
+  "generated_weapons": {
+    "note": "Original Browning M2HB with cradle, ammunition can and belt for the loader's machine-gun view, tools/blender/m2hb.py. Baked from procedural node graphs with no image inputs; only the baked GLB atlas is shipped.",
+    "outputs": [
+      "public/art/weapons/m2hb.glb"
+    ]
+  },
   "generated_fx": {
     "note": "Original effect sprite atlases (ray-marched noise smoke, fireball flipbook, flash petals, sparks, earth clods) rendered with numpy by tools/fx/make_fx_textures.py; no external inputs.",
     "outputs": [

@@ -3,10 +3,10 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { type TankState } from "./tank-core";
 import {
   VehicleModel,
-  buildBrowning,
   preloadVehicles,
   noteRenderer,
 } from "./tank-vehicle-model";
+import { M2Mount } from "./tank-m2-mount";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import { disposeArt } from "./tank-art-materials";
@@ -37,12 +37,8 @@ export class TankScene {
   private cannonFlash!: MuzzleFlash;
   private effects!: BattleEffects;
   private mgFlash!: MuzzleFlash;
-  private mgMuzzle = new THREE.Group();
   /** The loader's M2 on its cradle; it bucks back with every round. */
-  private mgMount?: THREE.Object3D;
-  private mgRest = new THREE.Vector3();
-  private mgKick = { shots: -1, at: -100 };
-  private mgEject = new THREE.Group();
+  private m2?: M2Mount;
   private enemyFlashes = new Map<number, MuzzleFlash>();
   private camera = new THREE.PerspectiveCamera(65, 1, 0.1, 180);
   private assets = new ArtPreparation();
@@ -135,33 +131,11 @@ export class TankScene {
       this.scene.add(this.camera);
     }
     if (this.view === "machine-gun") {
-      const steel = new THREE.MeshStandardMaterial({
-        color: 0x434a43,
-        roughness: 0.65,
-        metalness: 0.72,
-      });
-      const paint = new THREE.MeshStandardMaterial({
-        color: 0x303a2c,
-        roughness: 0.9,
-      });
-      const mount = buildBrowning(
+      this.m2 = new M2Mount(
         this.camera,
-        steel,
-        paint,
-        0.25,
-        -0.28,
-        -0.35,
         this.assets.manager,
+        () => this.disposed,
       );
-      this.mgMuzzle.position.z = -1.68;
-      mount.add(this.mgMuzzle);
-      this.mgMount = mount;
-      this.mgEject.position.set(0, -0.11, -0.2);
-      mount.add(this.mgEject);
-      this.mgRest.copy(mount.position);
-      mount.traverse((object) => {
-        if (object instanceof THREE.Mesh) object.castShadow = false;
-      });
       this.scene.add(this.camera);
     }
     this.observer = new ResizeObserver(() => this.resize());
@@ -235,7 +209,7 @@ export class TankScene {
       state.weapon.targets.some((e) => e.hp <= 0) ||
       this.effects.busy ||
       Boolean(this.cockpit?.busy) ||
-      state.time - this.mgKick.at < 0.15;
+      Boolean(this.m2?.busy(state));
     const aimState =
       this.view === "machine-gun" ? state.weapon.mg : state.turret;
     const visual = [
@@ -335,24 +309,10 @@ export class TankScene {
       state.time,
       FIRING_FEEDBACK.cannon,
     );
-    if (this.mgMount) {
-      const mg = state.weapon.mg;
-      if (this.mgKick.shots >= 0 && mg.shots > this.mgKick.shots)
-        this.mgKick.at = state.time;
-      this.mgKick.shots = mg.shots;
-      // A sharp rearward buck that settles before the next round.
-      const since = state.time - this.mgKick.at;
-      const kick = since >= 0 && since < 0.14 ? Math.exp(-since / 0.035) : 0;
-      this.mgMount.position.set(
-        this.mgRest.x + Math.sin(this.mgKick.at * 97) * 0.004 * kick,
-        this.mgRest.y + 0.008 * kick,
-        this.mgRest.z + 0.035 * kick,
-      );
-      this.mgMount.rotation.x = 0.02 * kick;
-    }
-    if (this.view === "machine-gun")
+    this.m2?.update(state);
+    if (this.m2)
       this.mgFlash.present(
-        this.mgMuzzle,
+        this.m2.muzzle,
         state.weapon.mg.flashUntil,
         state.time,
         FIRING_FEEDBACK.machineGun,
@@ -361,8 +321,8 @@ export class TankScene {
     this.effects.update(state, {
       playerMuzzle: this.player.muzzle,
       enemyMuzzle: (id) => this.enemyModels.get(id)?.muzzle,
-      mg: this.mgMount
-        ? { muzzle: this.mgMuzzle, eject: this.mgEject }
+      mg: this.m2
+        ? { muzzle: this.m2.muzzle, eject: this.m2.eject }
         : undefined,
       view: this.view,
     });
