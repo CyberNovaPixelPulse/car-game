@@ -1,9 +1,11 @@
 import * as THREE from "three";
-import type { TankState } from "./tank-core";
+import { HILL_192_LEVEL, type TankState } from "./tank-core";
 import type { SceneQuality } from "./tank-scene-quality";
 import { BOW_MG, MG_RULES } from "./tank-settings";
 import { M1919_TRACER, M2_TRACER, TracerRounds } from "./tank-tracers";
 import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
+import { SparkShower, type SparkSurface } from "./tank-sparks";
+import { terrainHeightAt } from "./tank-terrain";
 
 /**
  * Presentation-only battle effects in the spirit of arcade tank games:
@@ -14,10 +16,13 @@ import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
  */
 
 /** Particle budget and spawn multiplier per local quality setting. */
-const BUDGET: Record<SceneQuality, { capacity: number; density: number }> = {
-  low: { capacity: 1400, density: 0.55 },
-  medium: { capacity: 3200, density: 1 },
-  high: { capacity: 5000, density: 1.4 },
+const BUDGET: Record<
+  SceneQuality,
+  { capacity: number; density: number; sparks: number }
+> = {
+  low: { capacity: 1400, density: 0.55, sparks: 600 },
+  medium: { capacity: 3200, density: 1, sparks: 1500 },
+  high: { capacity: 5000, density: 1.4, sparks: 2600 },
 };
 
 /**
@@ -370,6 +375,10 @@ export class BattleEffects {
   private smoke: Particles;
   /** Machine-gun rounds in flight. */
   private rounds = new TracerRounds();
+  private sparkShower: SparkShower;
+  private level?: string;
+  /** Enemy shells already seen striking cover. */
+  private coverHits = new Set<number>();
   /** Our hull rocking on its suspension; every crew view rides on it. */
   private hull = new HullRock();
   /** The crew's eyepieces jarred by our own gun. */
@@ -495,6 +504,8 @@ export class BattleEffects {
       false,
     );
     scene.add(this.smoke.mesh, this.glow.mesh);
+    this.sparkShower = new SparkShower(budget.sparks);
+    scene.add(this.sparkShower.mesh);
     // Fixed light count: adding lights mid-battle would recompile every material.
     for (let i = 0; i < 2; i++) {
       const light = new THREE.PointLight(0xffb060, 0, 30, 1.6);
@@ -507,7 +518,11 @@ export class BattleEffects {
   /** True while anything is still moving, so the scene keeps drawing frames. */
   get busy() {
     return (
-      this.glow.alive + this.smoke.alive + this.rings.alive > 0 ||
+      this.glow.alive +
+        this.smoke.alive +
+        this.rings.alive +
+        this.sparkShower.alive >
+        0 ||
       this.rounds.flying > 0 ||
       this.hull.moving ||
       this.jolt.moving ||
@@ -535,6 +550,19 @@ export class BattleEffects {
         this.enemyHp.set(t.id, t.hp);
       }
       for (const i of w.impacts) this.impacts.add(i.id);
+      for (const e of state.battle.shellEvents ?? [])
+        if (e.kind === "cover") this.coverHits.add(e.id);
+    }
+    const level = state.occupation?.levelId;
+    if (level !== this.level) {
+      this.level = level;
+      const terrain =
+        level === HILL_192_LEVEL.id
+          ? HILL_192_LEVEL.battlefield.terrain
+          : undefined;
+      this.sparkShower.ground = terrain
+        ? (x, z) => terrainHeightAt(terrain, x, z)
+        : () => 0;
     }
 
     if (w.shotsFired > this.shots) {
@@ -642,37 +670,73 @@ export class BattleEffects {
     for (const hit of w.impacts) {
       if (this.impacts.has(hit.id)) continue;
       this.impacts.add(hit.id);
-      const at = new THREE.Vector3(hit.x, Math.max(0.1, hit.y), hit.z);
+      const ground = this.sparkShower.ground(hit.x, hit.z);
+      const at = new THREE.Vector3(hit.x, Math.max(ground + 0.1, hit.y), hit.z);
+      // Our own round: it came from our gun.
+      const t = state.tank;
+      const incoming = at
+        .clone()
+        .sub(new THREE.Vector3(t.x, (t.y ?? 0) + 2.4, t.z))
+        .normalize();
       if (hit.shell === "he") {
         this.explosion(at, 1.5);
       } else if (hit.shell === "ap") {
-        this.sparks(at, 1.4);
-        this.rings.spawn({
-          position: at.clone(),
-          velocity: new THREE.Vector3(),
-          life: 0.3,
-          size: [1, 9],
-          from: [1, 0.95, 0.8, 0.9],
-          to: [1, 0.6, 0.2, 0],
-        });
+        const struck = this.struck(at, w.targets, ground, incoming);
+        this.strike(at, struck.surface, struck.normal, incoming, 1.4);
       } else this.smokePop(at);
     }
     if (this.impacts.size > 64)
       this.impacts = new Set(w.impacts.map((i) => i.id));
 
     if (state.battle.lastHitAt !== this.hitAt) {
+      // An enemy round on our hull, on the face it came at.
       const t = state.tank;
-      const side = random(-1, 1);
-      this.sparks(
-        new THREE.Vector3(
-          t.x + Math.cos(t.yaw) * side * 1.6,
-          random(1, 2),
-          t.z + Math.sin(t.yaw) * side * 1.6,
-        ),
-        1.3,
+      let heading: number | undefined;
+      for (const e of state.battle.shellEvents ?? [])
+        if (e.kind === "hull-hit") heading = e.heading;
+      heading ??= t.yaw + random(-1, 1);
+      const incoming = new THREE.Vector3(
+        Math.sin(heading),
+        -0.05,
+        -Math.cos(heading),
+      ).normalize();
+      const side = new THREE.Vector3(Math.cos(t.yaw), 0, Math.sin(t.yaw));
+      const along = new THREE.Vector3(Math.sin(t.yaw), 0, -Math.cos(t.yaw));
+      // Out to the hull's skin (3.8 m wide, 6.1 long) along the way it came.
+      const reach = Math.min(
+        1.9 / Math.max(0.2, Math.abs(incoming.dot(side))),
+        3.05 / Math.max(0.2, Math.abs(incoming.dot(along))),
       );
+      const at = new THREE.Vector3(
+        t.x,
+        (t.y ?? 0) + random(1.1, 2.1),
+        t.z,
+      ).addScaledVector(incoming, -Math.min(reach, 3) * 0.95);
+      const normal = incoming.clone().negate().setY(0.15).normalize();
+      this.strike(at, "armour", normal, incoming, 1.3);
     }
     this.hitAt = state.battle.lastHitAt;
+    // Enemy rounds that hit a wall or bank short of us.
+    for (const e of state.battle.shellEvents ?? []) {
+      if (e.kind !== "cover" || this.coverHits.has(e.id)) continue;
+      this.coverHits.add(e.id);
+      const ground = this.sparkShower.ground(e.x, e.z);
+      const at = new THREE.Vector3(e.x, ground + random(0.6, 1.4), e.z);
+      const toUs = new THREE.Vector3(state.tank.x - e.x, 0, state.tank.z - e.z);
+      const normal =
+        toUs.lengthSq() > 0.01 ? toUs.normalize() : new THREE.Vector3(0, 0, 1);
+      this.strike(
+        at,
+        "cover",
+        normal.setY(0.25).normalize(),
+        normal.clone().negate(),
+        1.2,
+      );
+    }
+    if (this.coverHits.size > 64)
+      this.coverHits = new Set(
+        (state.battle.shellEvents ?? []).map((e) => e.id),
+      );
 
     // Shell tracers: a glowing head that leaves a short, fading trail.
     const live = new Set<number>();
@@ -770,6 +834,7 @@ export class BattleEffects {
     this.smoke.step(dt);
     this.rings.step(dt);
     this.rounds.step(dt);
+    this.sparkShower.step(dt);
   }
 
   setShake(scale: number) {
@@ -779,6 +844,7 @@ export class BattleEffects {
   /** Sprites are world-sized; only the tracer ribbons need the pixel size. */
   setLens(camera: THREE.PerspectiveCamera, bufferHeight: number) {
     this.rounds.setResolution(bufferHeight * camera.aspect, bufferHeight);
+    this.sparkShower.setResolution(bufferHeight * camera.aspect, bufferHeight);
   }
 
   /** A tracer round down a hit-scan path, striking whatever ended it. */
@@ -822,24 +888,16 @@ export class BattleEffects {
   ) {
     const back = heading.clone().negate();
     if (strike !== "ground")
-      for (let i = 0; i < this.n(strike === "armour" ? 7 : 3); i++)
-        this.glow.spawn({
-          position: at.clone(),
-          velocity: back
-            .clone()
-            .multiplyScalar(random(0.4, 1))
-            .add(
-              new THREE.Vector3(random(-1, 1), random(0, 1.2), random(-1, 1)),
-            )
-            .multiplyScalar(random(4, 11)),
-          life: random(0.15, 0.35),
-          size: [0.06, 0.03],
-          from: [1, 0.95, 0.7, 1],
-          to: [1, 0.5, 0.1, 0],
-          gravity: 9.8,
-          sprite: "spark",
-          stretch: 0.04,
-        });
+      this.sparkShower.emit(
+        {
+          at,
+          normal: back.clone().setY(Math.max(0.15, back.y)).normalize(),
+          incoming: heading,
+          surface: strike === "armour" ? "bullet" : "cover",
+          scale: strike === "armour" ? 1 : 0.15,
+        },
+        this.density,
+      );
     if (strike === "armour") {
       this.glow.spawn({
         position: at.clone(),
@@ -1320,92 +1378,184 @@ export class BattleEffects {
         gravity: -0.3,
       });
     }
-    // Spark spray, streaking.
-    for (let i = 0; i < this.n(40); i++)
-      this.glow.spawn({
-        sprite: "spark",
-        position: at.clone(),
-        velocity: up().normalize().multiplyScalar(random(12, 30)),
-        life: random(0.4, 1),
-        size: [0.11, 0.05],
-        from: [1, 0.9, 0.55, 1],
-        to: [1, 0.3, 0.05, 0],
-        drag: 0.8,
-        gravity: 9.8,
-        stretch: 0.04,
-      });
+    // Casing fragments, white-hot, flung out of the fireball.
+    this.sparkShower.emit(
+      { at, normal: new THREE.Vector3(0, 1, 0), surface: "blast", scale: s },
+      this.density,
+    );
     this.flash(at.clone().setY(at.y + 2), 160 * s, 0.45, 0xff9a40);
   }
 
-  /** Armour-piercing strike: a white star, streaking sparks, molten drops, smoke. */
-  private sparks(at: THREE.Vector3, scale = 1) {
+  /**
+   * What a round that ended at `at` struck, and which way that face looks:
+   * a vehicle's plate (side, front, back or roof), the ground, or cover.
+   */
+  private struck(
+    at: THREE.Vector3,
+    targets: TankState["weapon"]["targets"],
+    ground: number,
+    incoming: THREE.Vector3,
+  ): { surface: "armour" | "cover" | "ground"; normal: THREE.Vector3 } {
+    for (const t of targets) {
+      const base = t.y ?? 0;
+      const c = Math.cos(t.yaw),
+        sn = Math.sin(t.yaw);
+      const dx = at.x - t.x,
+        dz = at.z - t.z;
+      const right = dx * c + dz * sn,
+        ahead = dx * sn - dz * c;
+      const hw = t.width / 2 + 0.4,
+        hd = t.depth / 2 + 0.4,
+        top = t.height + 0.4;
+      if (
+        Math.abs(right) > hw ||
+        Math.abs(ahead) > hd ||
+        at.y > base + top ||
+        at.y < base - 0.2
+      )
+        continue;
+      const fx = Math.abs(right) / hw,
+        fz = Math.abs(ahead) / hd,
+        fy = (at.y - base) / top;
+      const normal =
+        fy > 0.9 && fy > fx && fy > fz
+          ? new THREE.Vector3(0, 1, 0)
+          : fx > fz
+            ? new THREE.Vector3(c, 0, sn).multiplyScalar(Math.sign(right) || 1)
+            : new THREE.Vector3(sn, 0, -c).multiplyScalar(
+                Math.sign(ahead) || 1,
+              );
+      return { surface: "armour", normal };
+    }
+    if (at.y - ground < 0.35)
+      return { surface: "ground", normal: new THREE.Vector3(0, 1, 0) };
+    return {
+      surface: "cover",
+      normal: incoming.clone().negate().setY(0.2).normalize(),
+    };
+  }
+
+  /**
+   * A 75 mm round striking. On armour: a white flash, sparks fanned out along
+   * the ricochet with spall flying off the face, molten drops, a splash of
+   * red-hot steel cooling on the plate and a puff of smoke. On a wall: stone
+   * chips, a dust plume and a few sparks. In the ground: a spurt of earth.
+   */
+  private strike(
+    at: THREE.Vector3,
+    surface: "armour" | "cover" | "ground",
+    normal: THREE.Vector3,
+    incoming: THREE.Vector3,
+    scale = 1,
+  ) {
+    const kind: SparkSurface = surface;
+    this.sparkShower.emit(
+      { at, normal, incoming, surface: kind, scale },
+      this.density,
+    );
+    const still = () => new THREE.Vector3();
+    const out = (speed: number, lift: number) =>
+      normal
+        .clone()
+        .multiplyScalar(speed)
+        .add(
+          new THREE.Vector3(
+            random(-1, 1) * speed * 0.6,
+            random(0.2, 1) * lift,
+            random(-1, 1) * speed * 0.6,
+          ),
+        );
+    if (surface === "armour") {
+      this.glow.spawn({
+        sprite: "flash",
+        position: at.clone(),
+        velocity: still(),
+        life: 0.06,
+        size: [2.4 * scale, 3.6 * scale],
+        from: [1, 1, 0.95, 1],
+        to: [1, 0.8, 0.5, 0],
+      });
+      this.glow.spawn({
+        position: at.clone(),
+        velocity: still(),
+        life: 0.1,
+        size: [3 * scale, 4.5 * scale],
+        from: [1, 1, 0.92, 1],
+        to: [1, 0.75, 0.4, 0],
+      });
+      this.rings.spawn({
+        position: at.clone(),
+        velocity: still(),
+        life: 0.3,
+        size: [1, 9],
+        from: [1, 0.95, 0.8, 0.9],
+        to: [1, 0.6, 0.2, 0],
+      });
+      // Where the round struck, the plate glows red-hot and cools.
+      this.glow.spawn({
+        position: at.clone().addScaledVector(normal, 0.03),
+        velocity: still(),
+        life: 2.2,
+        size: [0.5 * scale, 0.32 * scale],
+        from: [1, 0.62, 0.25, 1],
+        to: [0.45, 0.05, 0.01, 0],
+      });
+      for (let i = 0; i < this.n(8); i++)
+        this.smoke.spawn({
+          position: at.clone(),
+          velocity: out(random(0.8, 2.2), 1.5),
+          life: random(1.2, 2.2),
+          size: [0.8, 3.2],
+          from: [0.36, 0.34, 0.31, 0.55],
+          to: [0.58, 0.56, 0.53, 0],
+          drag: 1.8,
+          gravity: -0.6,
+        });
+      this.flash(at, 30 * scale, 0.1, 0xfff0c0);
+      return;
+    }
+    const stone = surface === "cover";
     this.glow.spawn({
       sprite: "flash",
       position: at.clone(),
-      velocity: new THREE.Vector3(),
-      life: 0.06,
-      size: [2.4 * scale, 3.6 * scale],
-      from: [1, 1, 0.95, 1],
-      to: [1, 0.8, 0.5, 0],
+      velocity: still(),
+      life: 0.05,
+      size: [1.2 * scale, 1.8 * scale],
+      from: [1, 0.95, 0.85, 0.9],
+      to: [1, 0.7, 0.4, 0],
     });
-    this.glow.spawn({
-      position: at.clone(),
-      velocity: new THREE.Vector3(),
-      life: 0.1,
-      size: [3 * scale, 4.5 * scale],
-      from: [1, 1, 0.92, 1],
-      to: [1, 0.75, 0.4, 0],
-    });
-    for (let i = 0; i < this.n(40); i++)
-      this.glow.spawn({
-        sprite: "spark",
+    // Chips of stone or clods of earth thrown out of the face.
+    for (let i = 0; i < this.n(stone ? 14 : 18); i++) {
+      const shade = stone ? random(0.36, 0.55) : random(0.13, 0.24);
+      this.smoke.spawn({
+        sprite: "dirt",
         position: at.clone(),
-        velocity: new THREE.Vector3(
-          random(-1, 1),
-          random(-0.2, 1),
-          random(-1, 1),
-        )
-          .normalize()
-          .multiplyScalar(random(9, 28) * scale),
-        life: random(0.25, 0.7),
-        size: [0.08, 0.04],
-        from: [1, random(0.85, 1), 0.65, 1],
-        to: [1, 0.4, 0.08, 0],
-        drag: 1.2,
+        velocity: out(random(2.5, 8) * scale, random(3, 9) * scale),
+        life: random(0.7, 1.4),
+        size: stone
+          ? [random(0.05, 0.14), random(0.05, 0.14)]
+          : [random(0.1, 0.26), random(0.1, 0.22)],
+        from: [shade, shade * 0.95, shade * 0.88, 1],
+        to: [shade, shade * 0.95, shade * 0.88, 0.85],
         gravity: 9.8,
-        stretch: 0.05,
+        spin: random(-6, 6),
       });
-    // Molten spall drops that fall glowing.
-    for (let i = 0; i < this.n(10); i++)
-      this.glow.spawn({
-        position: at.clone(),
-        velocity: new THREE.Vector3(
-          random(-3, 3),
-          random(0.5, 4),
-          random(-3, 3),
-        ),
-        life: random(0.6, 1.1),
-        size: [0.14, 0.05],
-        from: [1, 0.75, 0.35, 1],
-        to: [0.9, 0.25, 0.04, 0],
-        gravity: 9.8,
-      });
+    }
+    // The dust they leave hanging.
+    const tone = stone ? [0.6, 0.58, 0.54] : [0.46, 0.4, 0.3];
     for (let i = 0; i < this.n(8); i++)
       this.smoke.spawn({
         position: at.clone(),
-        velocity: new THREE.Vector3(
-          random(-2, 2),
-          random(0.5, 2.5),
-          random(-2, 2),
-        ),
-        life: random(1.2, 2.2),
-        size: [0.8, 3.2],
-        from: [0.45, 0.42, 0.38, 0.5],
-        to: [0.6, 0.58, 0.55, 0],
-        drag: 1.8,
-        gravity: -0.6,
+        velocity: out(random(0.8, 2.6), random(1, 3)),
+        life: random(1.6, 3),
+        size: [0.7 * scale, random(2.8, 4) * scale],
+        from: [tone[0], tone[1], tone[2], 0.6],
+        to: [tone[0] + 0.1, tone[1] + 0.1, tone[2] + 0.1, 0],
+        drag: 1.6,
+        gravity: -0.3,
+        spin: random(-0.5, 0.5),
       });
-    this.flash(at, 30 * scale, 0.1, 0xfff0c0);
+    this.flash(at, (stone ? 16 : 10) * scale, 0.06, 0xffe2b0);
   }
 
   /** White phosphorus smoke round: a white burst that boils up into a screen. */
@@ -1607,6 +1757,8 @@ export class BattleEffects {
     this.flashes = [];
     for (const light of this.lights) light.intensity = 0;
     this.impacts.clear();
+    this.coverHits.clear();
+    this.sparkShower.clear();
     this.trails.clear();
     this.enemyFlash.clear();
     this.enemyHp.clear();
@@ -1620,10 +1772,12 @@ export class BattleEffects {
       ...this.lights,
       ...this.decalPool,
     );
+    this.scene.remove(this.sparkShower.mesh);
     this.glow.dispose();
     this.smoke.dispose();
     this.rings.dispose();
     this.rounds.dispose();
+    this.sparkShower.dispose();
     for (const mesh of this.decalPool) {
       mesh.geometry.dispose();
       mesh.material.dispose();
