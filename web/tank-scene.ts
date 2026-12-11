@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { PostPipeline } from "./tank-post";
 import { STILL_HEAD } from "./tank-camera-motion";
 import { applyHeadOffset, headStamp } from "./tank-head-camera";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
@@ -40,6 +41,8 @@ export class TankScene {
   private renderer!: THREE.WebGLRenderer;
   private disposed = false;
   private sky?: THREE.DataTexture;
+  private post!: PostPipeline;
+  private software = false;
   private lastVisual = "";
   private lastShadow = "";
   private lastDraw = -Infinity;
@@ -98,7 +101,13 @@ export class TankScene {
     );
     this.shells = new ShellFlights(this.scene, this.assets.manager);
     this.mgFlash = new MuzzleFlash(this.scene, 0.22);
-    const software = noteRenderer(this.renderer);
+    const software = (this.software = noteRenderer(this.renderer));
+    // Hot things bloom; tone mapping waits for the end of the pipeline.
+    this.post = new PostPipeline(this.renderer, this.scene, this.camera, {
+      bloom: 0.3,
+      radius: 0.32,
+      threshold: 1.35,
+    });
     this.player = new VehicleModel("sherman", this.assets.manager);
     this.tank = this.player.root;
     this.turret = this.player.turret;
@@ -247,11 +256,9 @@ export class TankScene {
     if (!force && width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
-    this.renderer.setDrawingBufferSize(
-      width,
-      height,
-      scenePixelRatio(width, height, this.quality),
-    );
+    const ratio = scenePixelRatio(width, height, this.quality);
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+    this.post?.configure(this.quality, width, height, ratio, this.software);
     this.camera.aspect = width / height;
     this.camera.fov = THREE.MathUtils.radToDeg(
       battleProjection(this.view, this.camera.aspect).verticalFov,
@@ -501,7 +508,7 @@ export class TankScene {
       this.camera,
       this.renderer.getDrawingBufferSize(this.lensSize).y,
     );
-    this.renderer.render(this.scene, this.camera);
+    this.post.render();
     this.cockpit?.render(this.renderer, this.camera);
   }
   private posePlayer(
@@ -522,6 +529,7 @@ export class TankScene {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.post?.dispose();
     this.assets.cancel();
     this.environment.abort();
     this.sky?.dispose();

@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { PostPipeline } from "./tank-post";
+import { noteRenderer } from "./tank-vehicle-model";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { ammoPiece, loadAmmo, type AmmoPiece } from "./tank-ammo-art";
@@ -61,6 +63,8 @@ export class TankInteriorScene {
   private textures: THREE.Texture[] = [];
   private materials: THREE.Material[] = [];
   private envMap?: THREE.Texture;
+  private post?: PostPipeline;
+  private software = false;
   private dirty = true;
   private visualStamp = "";
   /** The tank rocking under the loader, and his head jarred by the breech. */
@@ -89,6 +93,15 @@ export class TankInteriorScene {
   private build() {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    // The lamp and hot brass glow; on high quality the turret's crevices and
+    // the contact shadows of everything stowed in it deepen.
+    this.software = noteRenderer(this.renderer);
+    this.post = new PostPipeline(this.renderer, this.scene, this.camera, {
+      bloom: 0.35,
+      radius: 0.4,
+      threshold: 1.1,
+      occlusion: true,
+    });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -221,11 +234,9 @@ export class TankInteriorScene {
     if (!force && w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
-    this.renderer.setDrawingBufferSize(
-      w,
-      h,
-      scenePixelRatio(w, h, this.quality),
-    );
+    const ratio = scenePixelRatio(w, h, this.quality);
+    this.renderer.setDrawingBufferSize(w, h, ratio);
+    this.post?.configure(this.quality, w, h, ratio, this.software);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -327,7 +338,8 @@ export class TankInteriorScene {
     );
     this.case.rotation.set(flight * 1.3, 0, flight * 0.6);
     this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.render(this.scene, this.camera);
+    if (this.post) this.post.render();
+    else this.renderer.render(this.scene, this.camera);
   }
   dispose() {
     if (this.disposed) return;
@@ -343,6 +355,7 @@ export class TankInteriorScene {
       textures: this.textures,
     });
     this.envMap?.dispose();
+    this.post?.dispose();
     this.renderer?.dispose();
     this.renderer?.forceContextLoss();
   }
