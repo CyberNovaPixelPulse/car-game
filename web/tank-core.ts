@@ -22,6 +22,7 @@ import {
 import {
   MG_FIRE,
   BOW_FIRE,
+  BOW_AIM_KEYS,
   stepMachineGun,
   stepBowGun,
 } from "./tank-machine-gun";
@@ -267,7 +268,7 @@ export class TankCore implements GameCore<TankState> {
     this.controls.set(
       participant,
       this.roleOf(participant) === "driver"
-        ? keys & (15 | BOW_FIRE)
+        ? keys & (15 | BOW_FIRE | BOW_AIM_KEYS)
         : this.roleOf(participant) === "gunner"
           ? keys & (15 | AIM.lookLeft | AIM.lookRight)
           : this.roleOf(participant) === "loader"
@@ -410,6 +411,7 @@ export class TankCore implements GameCore<TankState> {
       this.state.time,
       battlefield.cover,
       battlefield.terrain,
+      driverKeys & BOW_AIM_KEYS,
     );
     stepEnemies(
       this.state.battle,

@@ -100,7 +100,7 @@ function stationMarkup(
         : role === "driver"
           ? `
       <div class="battle-viewport driver-viewport"></div>
-      <div class="battle-work hud-panel"><p class="note">觀察窗固定朝車頭，側後方請隊友協助觀察。</p><p class="note">按住 W／S 前進與倒車，A／D 左右轉向。</p><p>車體機槍熱度 <strong data-testid="bow-heat">0</strong>% · <span data-testid="bow-status">可以射擊</span> · 已射擊 <strong data-testid="bow-shot-count">0</strong> 發</p><p class="note">按住空白鍵射擊車體機槍（固定朝車頭，打坦克幾乎沒有傷害）。</p></div>
+      <div class="battle-work hud-panel"><p class="note">觀察窗固定朝車頭，側後方請隊友協助觀察。</p><p class="note">按住 W／S 前進與倒車，A／D 左右轉向。</p><p>車體機槍熱度 <strong data-testid="bow-heat">0</strong>% · <span data-testid="bow-status">可以射擊</span> · 已射擊 <strong data-testid="bow-shot-count">0</strong> 發</p><p class="note">方向鍵瞄準車體機槍（左右 36°、上下 10°，都在觀察窗看得到的範圍內），按住空白鍵射擊；打坦克幾乎沒有傷害。</p></div>
     `
           : `
       <div class="loader-workspace">

@@ -33,6 +33,11 @@ interface Credentials {
   epoch: string;
 }
 
+/**
+ * Held-key bits a station may send; every station's bits fit below this (the
+ * driver's bow-gun arrows, BOW_AIM, are the highest at 2048).
+ */
+export const MAX_HELD_KEYS = 4095;
 const record = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null;
 const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -403,7 +408,7 @@ export class Session {
           Number(data.sequence) > member.sequence &&
           Number.isInteger(data.keys) &&
           Number(data.keys) >= 0 &&
-          Number(data.keys) <= 127 &&
+          Number(data.keys) <= MAX_HELD_KEYS &&
           (data.aspect === undefined || validViewAspect(data.aspect))
         ) {
           member.sequence = Number(data.sequence);

@@ -69,8 +69,8 @@ export const BALLISTICS = {
   lifetime: 5,
 } as const;
 /**
- * Driver's fixed bow machine gun (.30 cal M1919 in the hull ball mount).
- * It points along the hull; against armour it is little more than noise.
+ * Driver's bow machine gun (.30 cal M1919 in the hull ball mount), laid with
+ * the arrow keys; against armour it is little more than noise.
  */
 export const BOW_MG = {
   interval: 0.12,
@@ -81,6 +81,16 @@ export const BOW_MG = {
   cooling: 0.35,
   /** Hull-local mount: right of centre, at the front glacis. */
   mount: { right: 0.62, forward: 2.35, height: 1.55 },
+  /**
+   * How far the ball mount swings from straight ahead, radians, relative to
+   * the hull: a little inside what the driver's slit shows (DRIVER_VIEW, 42°
+   * either side and 12° up and down), so wherever it points he can see.
+   */
+  traverse: (36 * Math.PI) / 180,
+  elevation: (10 * Math.PI) / 180,
+  /** Radians per second while an arrow key is held. */
+  yawSpeed: 0.8,
+  pitchSpeed: 0.45,
 } as const;
 /**
  * Loader's M2HB .50 cal: ~420 rounds/min, the cadence of the crew's own

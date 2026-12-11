@@ -12,6 +12,7 @@ import {
   ENEMY_RULES,
   FIRING_FEEDBACK,
   MG_RULES,
+  BOW_MG,
 } from "./tank-settings";
 export { SHELL_DAMAGE } from "./tank-settings";
 import { SMOKE_RADIUS, SMOKE_SECONDS, type SmokeCloud } from "./tank-smoke";
@@ -114,6 +115,12 @@ export interface BowGun {
   nextShot: number;
   flashUntil: number;
   shots: number;
+  /**
+   * Where the driver has laid it, radians from straight ahead in the hull's
+   * own frame (right and up positive). Optional for snapshots that predate it.
+   */
+  yaw?: number;
+  pitch?: number;
   tracers: {
     id: number;
     x: number;
@@ -134,10 +141,14 @@ export function createBowGun(): BowGun {
     nextShot: 0,
     flashUntil: 0,
     shots: 0,
+    yaw: 0,
+    pitch: 0,
     tracers: [],
   };
 }
 export function validBowGun(b: BowGun) {
+  const within = (v: number | undefined, limit: number) =>
+    v === undefined || (Number.isFinite(v) && Math.abs(v) <= limit + 1e-9);
   return (
     !!b &&
     [b.heat, b.coolUntil, b.nextShot, b.flashUntil, b.shots].every(
@@ -145,6 +156,8 @@ export function validBowGun(b: BowGun) {
     ) &&
     b.heat >= 0 &&
     b.heat <= 1 &&
+    within(b.yaw, BOW_MG.traverse) &&
+    within(b.pitch, BOW_MG.elevation) &&
     Array.isArray(b.tracers) &&
     b.tracers.every(
       (t) =>
