@@ -2,6 +2,7 @@ import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
 import {
   AIMING,
+  BOW_MG,
   DRIVING,
   ENGINE,
   MG_RELOAD_MOTION,
@@ -70,6 +71,8 @@ const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 interface Graph {
   master: GainNode;
   cabin: BiquadFilterNode;
+  /** The bow gun, panned toward the ball mount for the driver beside it. */
+  bowPan: StereoPannerNode;
   space: ConvolverNode;
   spaceSend: GainNode;
   wind: GainNode;
@@ -117,6 +120,7 @@ export class TankVehicleAudio {
     speed: 0,
     shots: 0,
     mgShots: 0,
+    bowShots: 0,
     chamber: "empty" as TankState["weapon"]["chamber"],
     mode: "loading" as TankState["weapon"]["mode"],
     step: 0,
@@ -142,6 +146,7 @@ export class TankVehicleAudio {
   /** The M2 burst recording, sliced round by round (public/audio/mg-burst.wav). */
   private m2Burst?: M2Burst;
   private m2?: M2Voice;
+  private bow?: M2Voice;
   /** Recorded engine layers; they belong to the current graph. */
   private cruise?: { source: AudioBufferSourceNode; gain: GainNode };
   private runUp?: {
@@ -175,6 +180,7 @@ export class TankVehicleAudio {
 
   stop() {
     this.m2?.stop();
+    this.bow?.stop();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     this.chatter.stop();
@@ -222,6 +228,7 @@ export class TankVehicleAudio {
     const graph = (this.graph ??= this.build(audio));
     const now = audio.currentTime;
     this.m2Voice()?.heartbeat(state.time, now);
+    this.bowVoice()?.heartbeat(state.time, now);
     const w = state.weapon;
     const outside = frame.role === "loader" && w.mode === "machine-gun";
     this.outside = outside;
@@ -418,6 +425,7 @@ export class TankVehicleAudio {
       speed: state.tank.speed,
       shots: w.shotsFired,
       mgShots: w.mg.shots,
+      bowShots: w.bow?.shots ?? 0,
       chamber: w.chamber,
       mode: w.mode,
       step: Math.floor(w.loadProgress * 4),
@@ -607,6 +615,9 @@ export class TankVehicleAudio {
     }
     const rounds = w.mg.shots - this.last.mgShots;
     if (rounds > 0) this.m2Rounds(Math.min(rounds, 4), outside, now);
+    const bowRounds = (w.bow?.shots ?? 0) - this.last.bowShots;
+    if (bowRounds > 0)
+      this.bowRounds(Math.min(bowRounds, 4), role, outside, now);
     // Up on the M2 the loader racks the retracting slide twice to chamber a round.
     if (w.mode === "machine-gun" && this.last.mode !== "machine-gun") {
       const graph = this.graph!;
@@ -801,6 +812,48 @@ export class TankVehicleAudio {
     return this.m2;
   }
 
+  /** The same recording for the bow gun, on its own cadence. */
+  private bowVoice() {
+    if (!this.m2Burst || !this.context) return undefined;
+    if (this.bow?.context !== this.context)
+      this.bow = new M2Voice(this.context, this.m2Burst, BOW_MG.interval);
+    return this.bow;
+  }
+
+  /**
+   * The driver's bow gun voiced like the roof M2, from the same recording on
+   * its own faster cadence; no charging and no belt changes. Its receiver is
+   * inside the hull, so the crew hear it unfiltered: loudest for the driver,
+   * off to his right, and from the front for a loader up in the hatch.
+   */
+  private bowRounds(
+    count: number,
+    role: CrewRole,
+    outside: boolean,
+    now: number,
+  ) {
+    const graph = this.graph!;
+    const driver = role === "driver";
+    graph.bowPan.pan.setValueAtTime(driver ? 0.35 : 0, now);
+    const level = driver ? 0.95 : outside ? 0.5 : 0.6;
+    const voice = this.bowVoice();
+    if (!voice) {
+      for (let i = 0; i < count; i++)
+        this.play("m2", now + i * BOW_MG.interval, {
+          gain: level,
+          destination: graph.bowPan,
+        });
+      return;
+    }
+    for (const at of voice.fire(count, now, graph.bowPan, level))
+      this.play("m2", at, {
+        gain: 0.55 * level,
+        lowpass: 200,
+        detune: -200,
+        destination: graph.bowPan,
+      });
+  }
+
   /**
    * The loader's M2, round by round from the burst recording, on the gun's
    * own cadence; a low thump under each report gives it weight in the chest.
@@ -900,6 +953,8 @@ export class TankVehicleAudio {
     master.connect(gain(0.5)).connect(limiter);
     const cabin = filter("lowpass", 2600, 0.5);
     cabin.connect(master);
+    const bowPan = context.createStereoPanner();
+    bowPan.connect(master);
     const space = context.createConvolver();
     const ir = renderOneShot("outdoor-space", context.sampleRate);
     const irBuffer = context.createBuffer(1, ir.length, context.sampleRate);
@@ -998,6 +1053,7 @@ export class TankVehicleAudio {
     return {
       master,
       cabin,
+      bowPan,
       space,
       spaceSend,
       wind,

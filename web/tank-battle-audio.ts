@@ -161,16 +161,11 @@ export class BattleSounds {
 
     // The loader's M2 is voiced round by round by TankVehicleAudio.
 
-    // Bow .30 cal: lighter and faster than the .50; deafening for the driver
-    // sitting beside it. Rounds glancing off armour whine away.
+    // The bow gun itself is voiced round by round by TankVehicleAudio, like
+    // the M2. Its rounds glancing off armour whine away.
     const bow = w.bow;
     if (bow) {
       for (const t of bow.tracers.filter((t) => t.id > this.bowShots)) {
-        play("mg", now, {
-          gain: listener.role === "driver" ? 0.6 : 0.4,
-          detune: 350 + (Math.random() - 0.5) * 120,
-          pan: listener.role === "driver" ? 0.35 : 0,
-        });
         if (t.hit) {
           const p = place(t.endX, t.endZ);
           play("ricochet", p.at, {
