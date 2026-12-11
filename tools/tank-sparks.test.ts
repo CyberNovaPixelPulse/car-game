@@ -46,11 +46,14 @@ test("sparks slow in the air, fall, skip off the ground, cool and go out", () =>
   const speed = (list: ReturnType<typeof sparks>) =>
     list.reduce((sum, s) => sum + s.v.length(), 0) / list.length;
   const start = speed(sparks(shower));
-  const heat = sparks(shower).reduce((sum, s) => sum + s.heat, 0);
+  // Mean heat: bursting flecks add fresh sparks, so the total can grow.
+  const meanHeat = (list: ReturnType<typeof sparks>) =>
+    list.reduce((sum, s) => sum + s.heat, 0) / list.length;
+  const heat = meanHeat(sparks(shower));
   for (let t = 0; t < 0.25; t += 1 / 60) shower.step(1 / 60);
   const later = sparks(shower);
   assert.ok(speed(later) < start * 0.6, "air drag bleeds the speed");
-  assert.ok(later.reduce((sum, s) => sum + s.heat, 0) < heat, "they cool");
+  assert.ok(meanHeat(later) < heat * 0.8, "they cool");
   for (let t = 0; t < 6; t += 1 / 60) {
     shower.step(1 / 60);
     for (const s of sparks(shower))

@@ -127,6 +127,27 @@ export class TankInteriorScene {
     const fill = new THREE.PointLight(0xbfd0cc, 1.5, 4, 2);
     fill.position.set(-0.4, 1.55, 0.25);
     this.scene.add(fill);
+    // Daylight down the loader's periscope (tools/blender/interior.py): its
+    // lower window glows bright and lays a faint cool light into the turret,
+    // against the lamp's warmth.
+    const daylight = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.095, 0.05),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.3, 2.6, 2.9) }),
+    );
+    daylight.position.set(0.42, 1.755, -0.36);
+    this.materials.push(daylight.material);
+    this.scene.add(daylight);
+    const sky = new THREE.SpotLight(
+      0xd8e6ff,
+      1.4,
+      3.2,
+      Math.PI / 4.5,
+      0.9,
+      1.6,
+    );
+    sky.position.set(0.42, 1.72, -0.33);
+    sky.target.position.set(0.25, 0.9, 0.35);
+    this.scene.add(sky, sky.target);
     const bulb = new THREE.Mesh(
       new THREE.SphereGeometry(0.035, 16, 10),
       new THREE.MeshStandardMaterial({
