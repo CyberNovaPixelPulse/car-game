@@ -172,14 +172,7 @@ export class TankRoleViews {
       if (views.exterior?.canvas.isConnected) {
         views.exterior.canvas.remove();
       }
-      views.interior!.scene.render(
-        state,
-        offset,
-        preferences.enabled && !state.battle.failed && !state.battle.won
-          ? preferences.overall * preferences.impact
-          : 0,
-        lookYaw,
-      );
+      views.interior!.scene.render(state);
     }
   }
 
