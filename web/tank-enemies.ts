@@ -39,6 +39,8 @@ export interface EnemyBattle {
   shots: number;
   lastHitAt: number;
   lastDamage: number;
+  /** World heading the last shell that hit us was travelling. */
+  lastHitHeading?: number;
   failed: boolean;
 }
 export const createEnemyBattle = (): EnemyBattle => ({
@@ -481,6 +483,7 @@ export function stepEnemies(
         tank.hp = Math.max(0, tank.hp - p.damage);
         b.lastHitAt = now;
         b.lastDamage = p.damage;
+        b.lastHitHeading = Math.atan2(p.vx, -p.vz);
       }
       return false;
     }

@@ -100,11 +100,16 @@ export class HullRock {
       !Number.isNaN(this.hitAt) &&
       hit !== this.hitAt &&
       state.battle.lastDamage
-    )
-      this.push(
-        Math.random() * Math.PI * 2,
-        Math.min(1.2, 0.25 + state.battle.lastDamage / 40),
-      );
+    ) {
+      // The shell's blow shoves the hull the way it was flying: rearward
+      // along the opposite bearing, so a hit on the bow rocks us back.
+      const heading = state.battle.lastHitHeading;
+      const from =
+        heading === undefined
+          ? Math.random() * Math.PI * 2
+          : heading - state.tank.yaw + Math.PI;
+      this.push(from, 0.7 + state.battle.lastDamage / 12);
+    }
     this.hitAt = hit;
     this.pitch.step(dt);
     this.roll.step(dt);
@@ -207,8 +212,3 @@ export class ViewJolt {
     this.time = Number.NaN;
   }
 }
-
-/** Visitors who ask for reduced motion get no camera shake. */
-export const reducedMotion = () =>
-  typeof matchMedia === "function" &&
-  matchMedia("(prefers-reduced-motion: reduce)").matches;

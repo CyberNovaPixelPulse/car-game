@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { type TankState } from "./tank-core";
+import { BATTLEFIELD, type TankState } from "./tank-core";
+import { boxHit } from "./tank-weapons";
 import {
   VehicleModel,
   preloadVehicles,
   noteRenderer,
 } from "./tank-vehicle-model";
 import { M2Mount } from "./tank-m2-mount";
-import { reducedMotion } from "./tank-recoil";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import { disposeArt } from "./tank-art-materials";
@@ -16,7 +16,7 @@ import { MuzzleFlash } from "./tank-muzzle-flash";
 import { BattleEffects } from "./tank-battle-effects";
 import { ShellFlights } from "./tank-shell-flights";
 import { FIRING_FEEDBACK } from "./tank-settings";
-import { battleProjection, battleView } from "./tank-battle-view";
+import { battleProjection, battleView, gunLine } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
 import { DriverCockpit } from "./tank-driver-cockpit";
 import { DRIVER_VIEW } from "./tank-driver-view";
@@ -40,7 +40,7 @@ export class TankScene {
   private mgFlash!: MuzzleFlash;
   /** The loader's M2 on its cradle; it bucks back with every round. */
   private m2?: M2Mount;
-  private still = reducedMotion();
+  private still = false;
   private enemyFlashes = new Map<number, MuzzleFlash>();
   private camera = new THREE.PerspectiveCamera(65, 1, 0.1, 180);
   private assets = new ArtPreparation();
@@ -144,6 +144,72 @@ export class TankScene {
     this.observer.observe(this.canvas);
     this.resize();
   }
+  private sight?: HTMLElement | null;
+  private sightPoint = new THREE.Vector3();
+
+  /**
+   * The gunner watches from the commander's hatch, so his crosshair is not
+   * the middle of the screen: it is drawn where the 75 mm's bore line meets
+   * the first wall, enemy tank or ground, as the host's shell will.
+   */
+  private aimSight(state: TankState) {
+    if (this.view !== "gunner") return;
+    this.sight ??=
+      this.canvas.parentElement?.querySelector<HTMLElement>(".sight") ?? null;
+    const sight = this.sight;
+    if (!sight?.isConnected) {
+      this.sight = undefined;
+      return;
+    }
+    const line = gunLine(state.tank, state.turret);
+    const reach = 150;
+    let hit = reach;
+    if (line.dy < -1e-4) hit = Math.min(hit, -line.y / line.dy);
+    const from = [line.x, line.y, line.z];
+    const to = [
+      line.x + line.dx * reach,
+      line.y + line.dy * reach,
+      line.z + line.dz * reach,
+    ];
+    for (const box of [
+      ...BATTLEFIELD.cover,
+      ...state.weapon.targets.filter((t) => t.hp > 0),
+    ]) {
+      const f = boxHit(
+        from,
+        to,
+        [box.x - box.width / 2, 0, box.z - box.depth / 2],
+        [box.x + box.width / 2, box.height, box.z + box.depth / 2],
+      );
+      if (f !== undefined) hit = Math.min(hit, f * reach);
+    }
+    const p = this.sightPoint
+      .set(
+        line.x + line.dx * hit,
+        line.y + line.dy * hit,
+        line.z + line.dz * hit,
+      )
+      .project((this.camera.updateMatrixWorld(), this.camera));
+    if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) {
+      sight.style.visibility = "hidden";
+      return;
+    }
+    sight.style.visibility = "";
+    sight.style.translate = `${((p.x * this.canvas.clientWidth) / 2).toFixed(1)}px ${((-p.y * this.canvas.clientHeight) / 2).toFixed(1)}px`;
+  }
+
+  /** Camera shake on or off (the station's 畫面晃動 button). */
+  setShake(enabled: boolean) {
+    this.still = !enabled;
+    this.effects.setShake(enabled);
+  }
+
+  /** The loader has just taken the machine gun again: he racks it. */
+  takeGun() {
+    this.m2?.rack();
+    this.lastVisual = "";
+  }
+
   setQuality(quality: SceneQuality) {
     if (this.quality === quality) return;
     this.quality = quality;
@@ -332,6 +398,7 @@ export class TankScene {
     this.effects.rockHull(this.tank);
     this.effects.shakeCamera(this.camera, state.tank);
     this.m2?.view.apply(this.camera, this.still ? 0 : 1);
+    this.aimSight(state);
     this.effects.setLens(
       this.camera,
       this.renderer.getDrawingBufferSize(this.lensSize).y,

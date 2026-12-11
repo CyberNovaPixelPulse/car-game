@@ -47,6 +47,7 @@ function stationMarkup(
   role: CrewRole,
   soundEnabled: boolean,
   practice: boolean,
+  shakeEnabled: boolean,
 ) {
   return `<section class="workstation battle-station" data-role="${role}" aria-label="${ROLE_LABELS[role]}戰鬥">
     <div class="battle-overview hud-panel">
@@ -64,6 +65,7 @@ function stationMarkup(
       <label class="scene-quality">畫質 <select id="station-quality"><option value="low">低</option><option value="medium" selected>中</option><option value="high">高</option></select></label>
       <button type="button" class="secondary" id="station-fullscreen" aria-pressed="false" aria-describedby="station-display-status">進入全螢幕</button>
       <button type="button" class="secondary" id="station-sound" aria-pressed="${soundEnabled}">音效：${soundEnabled ? "開" : "關"}</button>
+      <button type="button" class="secondary" id="station-shake" aria-pressed="${shakeEnabled}">畫面晃動：${shakeEnabled ? "開" : "關"}</button>
       <button class="secondary" id="station-leave">${practice ? "離開練習" : "離開房間"}</button>
     </div>
       <p class="display-status hud-panel" id="station-display-status" role="status" hidden></p>
@@ -117,8 +119,11 @@ function stationMarkup(
 interface StationControls {
   quality: SceneQuality;
   soundEnabled: boolean;
+  /** Recoil and hit shake of the views; off for anyone it makes queasy. */
+  shakeEnabled: boolean;
   onQuality: (quality: SceneQuality) => void;
   onSound: (enabled: boolean) => void;
+  onShake: (enabled: boolean) => void;
   onLeave: () => void;
   onReturn: () => void;
   practice?: PracticeControls;
@@ -139,10 +144,12 @@ export function mountStation(
     role,
     controls.soundEnabled,
     !!controls.practice,
+    controls.shakeEnabled,
   );
   const element = content.firstElementChild as HTMLElement;
   const quality = element.querySelector<HTMLSelectElement>("#station-quality")!;
   const sound = element.querySelector<HTMLButtonElement>("#station-sound");
+  const shake = element.querySelector<HTMLButtonElement>("#station-shake");
   const leave = element.querySelector<HTMLButtonElement>("#station-leave")!;
   const returnButton =
     element.querySelector<HTMLButtonElement>("#battle-return")!;
@@ -178,6 +185,16 @@ export function mountStation(
       sound.setAttribute("aria-pressed", String(enabled));
       controls.onSound(enabled);
       if (event.detail > 0) sound.blur();
+    };
+  }
+  if (shake) {
+    let enabled = controls.shakeEnabled;
+    shake.onclick = (event) => {
+      enabled = !enabled;
+      shake.textContent = `畫面晃動：${enabled ? "開" : "關"}`;
+      shake.setAttribute("aria-pressed", String(enabled));
+      controls.onShake(enabled);
+      if (event.detail > 0) shake.blur();
     };
   }
   leave.onclick = controls.onLeave;
@@ -357,7 +374,6 @@ function bindGunnerHud(root: HTMLElement) {
   const yawRate = readout(root, "turret-yaw-rate");
   const pitchRate = readout(root, "turret-pitch-rate");
   const look = readout(root, "gunner-look");
-  const sight = root.querySelector<HTMLElement>(".sight");
   const smoke = readout(root, "smoke-status");
   const warning = readout(root, "enemy-warning");
   const activity = readout(root, "enemy-activity");
@@ -366,14 +382,14 @@ function bindGunnerHud(root: HTMLElement) {
   return (state: TankState) => {
     yawRate.textContent = `${degrees(state.turret.yawRate)}°/s`;
     pitchRate.textContent = `${degrees(state.turret.pitchRate)}°/s`;
-    // The crosshair is the gun's: it fades while the head is turned away.
+    // The crosshair follows the gun's bore line on screen (web/tank-scene.ts),
+    // so a turned head simply sees it slide aside.
     const turned = state.turret.look;
     look.textContent =
       Math.abs(turned) < 0.02
         ? "正前方"
         : `${turned > 0 ? "右" : "左"} ${Math.round(Math.abs((turned * 180) / Math.PI))}°`;
-    if (sight)
-      sight.style.opacity = String(Math.max(0, 1 - Math.abs(turned) / 0.12));
+
     smoke.textContent = sightReadout(state, false);
     const contacts = state.intel.contacts;
     const visible = contacts.filter((enemy) => enemy.visible && enemy.hp > 0);

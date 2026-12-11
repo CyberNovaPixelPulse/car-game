@@ -491,6 +491,8 @@ export class TankCore implements GameCore<TankState> {
       ![next.battle.shots, next.battle.lastHitAt, next.battle.lastDamage].every(
         Number.isFinite,
       ) ||
+      (next.battle.lastHitHeading !== undefined &&
+        !Number.isFinite(next.battle.lastHitHeading)) ||
       !next.battle.projectiles.every((p) =>
         [p.id, p.x, p.y, p.z, p.vx, p.vz, p.damage, p.age].every(
           Number.isFinite,

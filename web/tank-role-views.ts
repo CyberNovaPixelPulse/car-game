@@ -36,6 +36,7 @@ function artCanvas(label: string) {
 export class TankRoleViews {
   private current?: RoleViews;
   private quality: SceneQuality = "medium";
+  private shake = true;
 
   get preparing() {
     return this.current?.phase === "preparing";
@@ -142,12 +143,20 @@ export class TankRoleViews {
       if (views.exterior && !views.exterior.canvas.isConnected) {
         loader.mgViewport.prepend(views.exterior.canvas);
         views.interior!.scene.invalidate();
+        // Every time he comes up to the gun he racks the slide.
+        views.exterior.scene.takeGun();
       }
       views.exterior?.scene.render(state);
     } else {
       views.exterior?.canvas.remove();
       views.interior!.scene.render(state);
     }
+  }
+
+  setShake(enabled: boolean) {
+    this.shake = enabled;
+    this.current?.exterior?.scene.setShake(enabled);
+    this.current?.interior?.scene.setShake(enabled);
   }
 
   setQuality(quality: SceneQuality) {
@@ -178,6 +187,7 @@ export class TankRoleViews {
       canvas,
       scene: new TankInteriorScene(canvas, this.quality),
     };
+    views.interior.scene.setShake(this.shake);
   }
 
   private createExterior(views: RoleViews) {
@@ -197,6 +207,7 @@ export class TankRoleViews {
         this.quality,
       ),
     };
+    views.exterior.scene.setShake(this.shake);
   }
 
   private attach(views: RoleViews, station: HTMLElement) {

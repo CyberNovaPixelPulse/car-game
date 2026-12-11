@@ -38,25 +38,51 @@ export function driverOpeningOnScreen(aspect: number) {
   };
 }
 
-/** The gunner's camera rides on the gun like a sight: it sits over the barrel
- * and turns with the elevation about the trunnions (the model's `elevation`
- * pivot), so the barrel holds still in view instead of sliding up the screen.
- * Metres from the tank centre along the turret's heading. */
-export const GUNNER_CAMERA = {
-  // The Sherman's M34A1 mount: trunnions 0.78 m ahead of the ring centre at
-  // the 88 in (2.24 m) fire height (tools/blender/sherman.py TRUNNION).
-  trunnion: { forward: 0.78, height: 2.24 },
-  // From the trunnions, along the bore and square to it, at zero elevation:
-  // just over the front of the gun shield and 0.46 m above the bore, so the
-  // outer two thirds of the 75 mm tube lie in the lower part of the view.
-  offset: { forward: 0.35, up: 0.46 },
+/** The 75 mm's bore line: the Sherman's M34A1 mount has its trunnions 0.78 m
+ * ahead of the ring centre at the 88 in (2.24 m) fire height
+ * (tools/blender/sherman.py TRUNNION). */
+export const GUN_TRUNNION = { forward: 0.78, height: 2.24 } as const;
+
+/**
+ * The gunner watches the fight the way the commander does, head and
+ * shoulders out of the split hatch on the right rear of the turret roof
+ * (tools/blender/sherman.py: hatch centre 0.32 m right of and 0.32 m behind
+ * the ring centre on the 2.68 m roof). He stands on its inboard side, so the
+ * gunner's periscope ahead of the hatch sits low and to the right; the .50
+ * cocked up on the pintle behind him passes overhead, out of the view unless
+ * he lays the gun high. The view swings with the turret and is laid so it
+ * crosses the gun's bore line `zero` metres out; the sight is drawn where the
+ * bore line actually strikes.
+ */
+export const COMMANDER_HATCH = {
+  right: 0.24,
+  back: 0.3,
+  /** Eye height: head out of the hatch, a third of a metre over its rim. */
+  height: 3.08,
+  zero: 25,
 } as const;
+
+/** Where the 75 mm's bore line starts (the trunnions) and which way it runs. */
+export function gunLine(
+  tank: { x: number; z: number; yaw: number },
+  aim: { yaw: number; pitch: number },
+) {
+  const yaw = tank.yaw + aim.yaw;
+  const cos = Math.cos(aim.pitch);
+  return {
+    x: tank.x + Math.sin(yaw) * GUN_TRUNNION.forward,
+    y: GUN_TRUNNION.height,
+    z: tank.z - Math.cos(yaw) * GUN_TRUNNION.forward,
+    dx: Math.sin(yaw) * cos,
+    dy: Math.sin(aim.pitch),
+    dz: -Math.cos(yaw) * cos,
+  };
+}
 
 /**
  * Where a crew member's eye is and where it looks. `aim.look` is the
- * gunner's head turned away from his sight: the eye stays on the gun, the
- * view swings, and its tilt eases from the gun's elevation to level as he
- * looks aside.
+ * gunner's head turned away from the gun: the view swings, and its tilt
+ * eases from the gun's elevation to level as he looks aside.
  */
 export function battleView(
   tank: { x: number; z: number; yaw: number },
@@ -67,16 +93,20 @@ export function battleView(
   const yaw = tank.yaw + aim.yaw;
   if (view === "machine-gun")
     return { x: tank.x, y: 3.1, z: tank.z, yaw, pitch: aim.pitch };
-  const { trunnion, offset } = GUNNER_CAMERA;
-  const cos = Math.cos(aim.pitch),
-    sin = Math.sin(aim.pitch);
-  const forward = trunnion.forward + offset.forward * cos - offset.up * sin;
+  const { right, back, height, zero } = COMMANDER_HATCH;
+  const x = tank.x - Math.sin(yaw) * back + Math.cos(yaw) * right;
+  const z = tank.z + Math.cos(yaw) * back + Math.sin(yaw) * right;
+  // Lay the view on the bore line `zero` metres out.
+  const line = gunLine(tank, aim);
+  const dx = line.x + line.dx * zero - x,
+    dy = line.y + line.dy * zero - height,
+    dz = line.z + line.dz * zero - z;
   const look = aim.look ?? 0;
   return {
-    x: tank.x + Math.sin(yaw) * forward,
-    y: trunnion.height + offset.forward * sin + offset.up * cos,
-    z: tank.z - Math.cos(yaw) * forward,
-    yaw: yaw + look,
-    pitch: aim.pitch * Math.max(0, Math.cos(look)),
+    x,
+    y: height,
+    z,
+    yaw: Math.atan2(dx, -dz) + look,
+    pitch: Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look)),
   };
 }

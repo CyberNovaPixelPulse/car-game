@@ -3,7 +3,7 @@ import type { TankState } from "./tank-core";
 import type { SceneQuality } from "./tank-scene-quality";
 import { BOW_MG, MG_RULES } from "./tank-settings";
 import { M1919_TRACER, M2_TRACER, TracerRounds } from "./tank-tracers";
-import { HullRock, ViewJolt, barrelTravel, reducedMotion } from "./tank-recoil";
+import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
 
 /**
  * Presentation-only battle effects in the spirit of arcade tank games:
@@ -374,7 +374,8 @@ export class BattleEffects {
   private hull = new HullRock();
   /** The crew's eyepieces jarred by our own gun. */
   private jolt = new ViewJolt();
-  private still = reducedMotion();
+  /** The player turned camera shake off (the station's 畫面晃動 button). */
+  private still = false;
   private maps: THREE.Texture[];
   private lights: THREE.PointLight[] = [];
   private flashes: {
@@ -677,6 +678,8 @@ export class BattleEffects {
         ),
         1.3,
       );
+      // A shell striking the armour: the whole crew is thrown about.
+      this.jolt.hit(1.8, random(-1, 1), random(-1, 1));
       this.kick(1.4, 0.6);
     }
     this.hitAt = state.battle.lastHitAt;
@@ -777,6 +780,10 @@ export class BattleEffects {
     this.smoke.step(dt);
     this.rings.step(dt);
     this.rounds.step(dt);
+  }
+
+  setShake(enabled: boolean) {
+    this.still = !enabled;
   }
 
   /** Sprites are world-sized; only the tracer ribbons need the pixel size. */

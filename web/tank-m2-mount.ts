@@ -3,6 +3,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { TankState } from "./tank-core";
 import { buildBrowning } from "./tank-vehicle-model";
 import { Spring, ViewJolt } from "./tank-recoil";
+import { ArmMaterials, CrewArm } from "./tank-crew-arm";
+import { M2Belt } from "./tank-m2-belt";
 
 /**
  * Metres the model's origin (rear face of the receiver) sits ahead of the
@@ -27,6 +29,14 @@ const RACKS = [
   { pull: 1.0, back: 1.16, release: 1.32 },
 ] as const;
 const SLAM = 0.035;
+/** The rack is over and his hand back on the grip. */
+const RACK_END = 1.75;
+/** His left hand resting on the spade grip, out of sight below the view. */
+const GRIP = new THREE.Vector3(0.16, -0.38, -0.3);
+const ease01 = (t: number) => {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
+};
 /**
  * The M2HB's barrel and barrel extension recoil about 1 1/8 in inside the
  * receiver and barrel support before the bolt unlocks, and the buffer
@@ -51,7 +61,9 @@ function barrelTravel(t: number) {
  * load). Every round slams the barrel back in its jacket and kicks the gun
  * on its pintle: it bucks back, the muzzle climbs and twitches the way the
  * round went, and in a long burst the kicks pile up into a hard shudder that
- * shakes the loader's view too. He racks the slide twice on taking the gun.
+ * shakes the loader's view too; the belt feeds a link a round and whips.
+ * Every time he takes the gun his left hand comes up and racks the
+ * retracting slide twice.
  */
 export class M2Mount {
   readonly group = new THREE.Group();
@@ -66,6 +78,10 @@ export class M2Mount {
   private rest = new THREE.Vector3(0.25, -0.28, -0.35);
   private handle?: THREE.Object3D;
   private handleRest = new THREE.Vector3();
+  private knob?: THREE.Object3D;
+  private belt?: M2Belt;
+  private arm: CrewArm;
+  private rackPending = false;
   private barrel?: THREE.Object3D;
   private barrelRest = new THREE.Vector3();
   private shots = -1;
@@ -81,10 +97,17 @@ export class M2Mount {
   private twist = new Spring(9, 0.3);
 
   constructor(
-    camera: THREE.Object3D,
+    private camera: THREE.Camera,
     manager: THREE.LoadingManager,
     disposed: () => boolean,
   ) {
+    this.arm = new CrewArm(
+      -1,
+      new ArmMaterials(),
+      camera,
+      new THREE.Vector3(-0.8, -1, 0.35).normalize(),
+    );
+    this.arm.visible = false;
     this.group.position.copy(this.rest);
     camera.add(this.group);
     this.pivot.position.copy(PINTLE);
@@ -118,6 +141,8 @@ export class M2Mount {
         }
         this.handle = art.getObjectByName("charging_handle");
         if (this.handle) this.handleRest.copy(this.handle.position);
+        this.knob = art.getObjectByName("charging_knob");
+        this.belt = M2Belt.from(art);
         this.barrel = art.getObjectByName("barrel");
         if (this.barrel) this.barrelRest.copy(this.barrel.position);
       },
@@ -145,12 +170,19 @@ export class M2Mount {
     return [this.buck, this.lift, this.climb, this.swing, this.twist];
   }
 
+  /** He has just taken the gun (again): rack the slide at the next frame. */
+  rack() {
+    this.rackPending = true;
+  }
+
   /** Still moving: a round's kick, the slide being racked or the gun settling. */
   busy(state: TankState) {
     return (
+      this.rackPending ||
       (state.weapon.mode === "machine-gun" && this.mode !== "machine-gun") ||
       state.weapon.mg.shots !== this.shots ||
-      state.time - this.chargeAt < 1.6 ||
+      state.time - this.chargeAt < RACK_END + 0.1 ||
+      Boolean(this.belt?.moving) ||
       this.springs.some((s) => s.moving) ||
       this.view.moving
     );
@@ -165,17 +197,24 @@ export class M2Mount {
       : Math.min(0.1, Math.max(0, now - this.time));
     this.time = now;
     const mg = state.weapon.mg;
+    if (
+      this.rackPending ||
+      (state.weapon.mode === "machine-gun" && this.mode !== "machine-gun")
+    ) {
+      this.chargeAt = now;
+      this.slams = 0;
+      this.rackPending = false;
+    }
+    this.mode = state.weapon.mode;
     if (this.shots >= 0 && mg.shots > this.shots) {
       for (let round = this.shots + 1; round <= mg.shots; round++)
         this.round(round, mg.heat);
       this.shotAt = now;
+      // Firing cuts the rack short: his hand drops back to the grip.
+      if (now - this.chargeAt < RACK_END) this.chargeAt = -100;
     }
     this.shots = mg.shots;
-    if (state.weapon.mode === "machine-gun" && this.mode !== "machine-gun") {
-      this.chargeAt = now;
-      this.slams = 0;
-    }
-    this.mode = state.weapon.mode;
+    this.belt?.update(mg.shots, dt);
 
     // Racking the slide: two pulls, each ending with the bolt slamming home.
     const t = now - this.chargeAt;
@@ -214,6 +253,70 @@ export class M2Mount {
       this.rest.z + this.buck.x,
     );
     this.pivot.rotation.set(this.climb.x, this.swing.x, this.twist.x);
+    this.poseArm(t, slide);
+  }
+
+  private v = new THREE.Vector3();
+  private w = new THREE.Vector3();
+
+  /**
+   * His left hand on the retracting slide: up from the grip to the knob, back
+   * with it, letting go as the bolt slams home, forward to grab it again, a
+   * second pull, then down to the grip. In the camera's frame.
+   */
+  private poseArm(t: number, slide: number) {
+    if (!this.knob || !this.handle || t < 0 || t >= RACK_END) {
+      this.arm.visible = false;
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    this.group.updateMatrixWorld(true);
+    // The knob where it is now, and where it sits forward and pulled back.
+    const now = this.camera.worldToLocal(this.knob.getWorldPosition(this.v));
+    const back = this.w
+      .set(0, 0, SLIDE_TRAVEL)
+      .transformDirection(this.handle.parent!.matrixWorld)
+      .transformDirection(this.camera.matrixWorldInverse)
+      .multiplyScalar(SLIDE_TRAVEL);
+    const forward = now.clone().addScaledVector(back, -slide);
+    const pulled = forward.clone().add(back);
+    const [first, second] = RACKS;
+    let hand: THREE.Vector3;
+    if (t < first.pull)
+      hand = GRIP.clone().lerp(forward, ease01(t / first.pull));
+    else if (t < first.release) hand = now.clone();
+    else if (t < first.release + 0.06) hand = pulled;
+    else if (t < second.pull - 0.05)
+      hand = pulled
+        .clone()
+        .lerp(
+          forward,
+          ease01(
+            (t - first.release - 0.06) /
+              (second.pull - 0.05 - first.release - 0.06),
+          ),
+        );
+    else if (t < second.pull) hand = forward;
+    else if (t < second.release) hand = now.clone();
+    else if (t < second.release + 0.06) hand = pulled;
+    else
+      hand = pulled
+        .clone()
+        .lerp(
+          GRIP,
+          ease01(
+            (t - second.release - 0.06) / (RACK_END - second.release - 0.06),
+          ),
+        );
+    // Fingers hooked round the front of the knob, palm forward.
+    hand.add(new THREE.Vector3(-0.02, 0.004, 0.03));
+    this.arm.visible = true;
+    this.arm.shoulder.set(-0.22, -0.34, 0.14);
+    this.arm.reach(
+      hand,
+      new THREE.Vector3(1, 0.15, -0.35).normalize(),
+      new THREE.Vector3(0.25, 0, -1).normalize(),
+    );
   }
 
   /**

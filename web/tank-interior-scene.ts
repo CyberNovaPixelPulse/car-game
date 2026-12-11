@@ -67,6 +67,9 @@ export class TankInteriorScene {
   private hull = new HullRock();
   private jolt = new ViewJolt();
   private shots = -1;
+  private hitAt = Number.NaN;
+  /** Camera shake on or off (the station's 畫面晃動 button). */
+  private shake = true;
   private width = 0;
   private height = 0;
   private reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
@@ -198,6 +201,11 @@ export class TankInteriorScene {
   invalidate() {
     this.dirty = true;
   }
+  setShake(enabled: boolean) {
+    this.shake = enabled;
+    this.dirty = true;
+  }
+
   setQuality(quality: SceneQuality) {
     if (this.quality === quality) return;
     this.quality = quality;
@@ -237,9 +245,12 @@ export class TankInteriorScene {
     // The breech slams back right beside him.
     if (this.shots >= 0 && w.shotsFired > this.shots) this.jolt.hit(0.6);
     this.shots = w.shotsFired;
+    // A shell striking the armour throws him against the turret wall.
+    if (!Number.isNaN(this.hitAt) && state.battle.lastHitAt !== this.hitAt)
+      this.jolt.hit(1.7);
+    this.hitAt = state.battle.lastHitAt;
     const sinceShot = state.time - (w.ejectAt - WEAPON_TIMING.eject);
-    const shaking =
-      !this.reducedMotion && (this.jolt.moving || this.hull.moving);
+    const shaking = this.shake && (this.jolt.moving || this.hull.moving);
     // An enclosed, motionless workplace does not need to redraw the world at
     // every host/UI tick. All authority clocks still advance outside this view.
     const tail =
@@ -277,7 +288,7 @@ export class TankInteriorScene {
     this.camera.position.copy(stance.eye);
     this.camera.lookAt(stance.look);
     this.camera.rotation.z += tilt;
-    if (!this.reducedMotion) {
+    if (this.shake) {
       this.jolt.apply(this.camera);
       // His head lags the rocking turret a little, so the steel around him
       // seems to sway: the hull's rock, turned into the turret's frame.

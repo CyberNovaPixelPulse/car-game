@@ -96,6 +96,7 @@ function prepareVote(room: Room, role: CrewRole) {
 let held = 0;
 let warningAudio: AudioContext | undefined;
 let soundEnabled = true;
+let shakeEnabled = true;
 const mechanicalAudio = new TankMechanicalAudio();
 const vehicleAudio = new TankVehicleAudio();
 let soundedShot = 0;
@@ -396,6 +397,11 @@ function station(role: CrewRole) {
     onQuality: setSceneQuality,
     onSound: (enabled) => {
       soundEnabled = enabled;
+    },
+    shakeEnabled,
+    onShake: (enabled) => {
+      shakeEnabled = enabled;
+      views.setShake(enabled);
     },
     onLeave: practice
       ? menu
