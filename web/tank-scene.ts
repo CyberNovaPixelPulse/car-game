@@ -10,6 +10,7 @@ import {
 } from "./tank-vehicle-model";
 import { M2Mount } from "./tank-m2-mount";
 import { buildHill192, HILL_192_LIGHT } from "./hill192-environment";
+import { reducedMotion } from "./tank-recoil";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import { disposeArt } from "./tank-art-materials";
@@ -48,6 +49,7 @@ export class TankScene {
   private mgFlash!: MuzzleFlash;
   /** The loader's M2 on its cradle; it bucks back with every round. */
   private m2?: M2Mount;
+  private still = reducedMotion();
   private enemyFlashes = new Map<number, MuzzleFlash>();
   private camera = new THREE.PerspectiveCamera(65, 1, 0.1, 180);
   private mount = new THREE.Group();
@@ -450,12 +452,15 @@ export class TankScene {
     this.smoke.render(state.weapon.smoke, state.time);
     this.effects.update(state, {
       enemyMuzzle: (id) => this.enemyModels.get(id)?.muzzle,
+      view: this.view,
       mg: this.m2
         ? { muzzle: this.m2.muzzle, eject: this.m2.eject }
         : undefined,
     });
     this.effects.recoilBarrel(this.elevation);
-    this.effects.rockHull(this.tank, state.turret.yaw, t.pitch);
+    this.effects.rockHull(this.tank, t.pitch);
+    this.effects.recoilView(this.camera, t);
+    this.m2?.view.apply(this.camera, this.still ? 0 : 1);
     this.effects.setLens(
       this.camera,
       this.renderer.getDrawingBufferSize(this.lensSize).y,

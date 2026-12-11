@@ -421,6 +421,10 @@ export class TankCore implements GameCore<TankState> {
       w.smoke,
       battlefield.terrain,
       this.occupationLevel?.enemies,
+      {
+        bearing: this.state.tank.yaw + this.state.turret.yaw,
+        loaded: w.chamber === "loaded",
+      },
     );
     // Resolve incoming damage first: zero HP always defeats the crew, even on
     // the step that destroys the last enemy. Weapon/MG/smoke work continues

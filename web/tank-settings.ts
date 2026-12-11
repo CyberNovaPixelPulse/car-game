@@ -82,12 +82,15 @@ export const BOW_MG = {
   /** Hull-local mount: right of centre, at the front glacis. */
   mount: { right: 0.62, forward: 2.35, height: 1.55 },
 } as const;
-/** Loader's M2HB .50 cal: ~410 rounds/min, as in the reference range footage. */
+/**
+ * Loader's M2HB .50 cal: ~420 rounds/min, the cadence of the crew's own
+ * range recording (0.143 s between rounds), which voices it round by round.
+ */
 export const MG_RULES = {
   burst: 5,
   cooldown: 3,
   cooling: 0.3,
-  interval: 0.147,
+  interval: 0.143,
   beltCapacity: 36,
   reload: 1.35,
   damage: 1.45,
@@ -116,6 +119,33 @@ export const ENEMY_RULES = {
   waveCooldownReduction: 0.15,
   spawnGrace: 12,
   initialTigerGrace: 18,
+  /**
+   * How the enemy crews fight (web/tank-enemies.ts). They lead a moving
+   * target by where it will be when the shell arrives and keep tracking it
+   * through the warning at `warningTrack` of their traverse; later waves fan
+   * out `flankSpread` radians apart to come at us from several sides; after
+   * firing they reverse behind cover they can reach before reloading
+   * (leaving `leaveCover` s early to be ready to fire as they emerge), or
+   * shift `relocate` metres sideways; once our loaded gun has been laid on
+   * them (within `threatCone`) for `notice` s, or after a hit, they sidestep
+   * `dodge.distance`
+   * metres at `dodge.pace` times their speed, then not again for
+   * `dodge.rest` s. Two crews do not let their shots land within
+   * `stagger` s of each other; each round strays up to `aimError` radians.
+   */
+  tactics: {
+    warningTrack: 0.5,
+    flankSpread: 0.65,
+    engage: { panzer: 11, tiger: 13 },
+    hideMargin: 2.5,
+    leaveCover: 2,
+    relocate: 4,
+    threatCone: 0.09,
+    notice: 0.6,
+    dodge: { distance: 3.5, pace: 1.35, seconds: 1.6, rest: 2.5 },
+    stagger: 0.7,
+    aimError: 0.012,
+  },
 } as const;
 /** Recovery is real wall time; transport timings are not gameplay balance. */
 export const RECONNECT_GRACE_MS = 60_000;

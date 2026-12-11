@@ -1,6 +1,7 @@
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
-import { AIMING, DRIVING, ENGINE } from "./tank-settings";
+import { AIMING, DRIVING, ENGINE, MG_RULES } from "./tank-settings";
+import { M2Voice, parseM2Burst, type M2Burst } from "./tank-m2-audio";
 import type { ShellType } from "./tank-weapons";
 import { BattleSounds, type PlayOptions } from "./tank-battle-audio";
 import { VARIANTS, renderOneShot, type OneShot } from "./tank-audio-synth";
@@ -109,6 +110,7 @@ export class TankVehicleAudio {
     time: 0,
     speed: 0,
     shots: 0,
+    mgShots: 0,
     chamber: "empty" as TankState["weapon"]["chamber"],
     mode: "loading" as TankState["weapon"]["mode"],
     step: 0,
@@ -129,6 +131,9 @@ export class TankVehicleAudio {
   /** The crew's intercom: fire commands, sensings and shouting. */
   private chatter = new CrewChatter();
   private recordedReady = false;
+  /** The M2 burst recording, sliced round by round (public/audio/mg-burst.wav). */
+  private m2Burst?: M2Burst;
+  private m2?: M2Voice;
   /** Recorded engine layers; they belong to the current graph. */
   private cruise?: { source: AudioBufferSourceNode; gain: GainNode };
   private runUp?: {
@@ -161,6 +166,7 @@ export class TankVehicleAudio {
   }
 
   stop() {
+    this.m2?.stop();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     this.chatter.stop();
@@ -207,6 +213,7 @@ export class TankVehicleAudio {
     const fresh = !this.graph;
     const graph = (this.graph ??= this.build(audio));
     const now = audio.currentTime;
+    this.m2Voice()?.heartbeat(state.time, now);
     const w = state.weapon;
     const outside = frame.role === "loader" && w.mode === "machine-gun";
     this.outside = outside;
@@ -402,6 +409,7 @@ export class TankVehicleAudio {
       time: state.time,
       speed: state.tank.speed,
       shots: w.shotsFired,
+      mgShots: w.mg.shots,
       chamber: w.chamber,
       mode: w.mode,
       step: Math.floor(w.loadProgress * 4),
@@ -588,6 +596,8 @@ export class TankVehicleAudio {
       this.play("recoil", now + 0.035, { gain: 0.6 });
       this.play("runout", now + 0.36, { gain: 0.45 });
     }
+    const rounds = w.mg.shots - this.last.mgShots;
+    if (rounds > 0) this.m2Rounds(Math.min(rounds, 4), outside, now);
     // Up on the M2 the loader racks the retracting slide twice to chamber a round.
     if (w.mode === "machine-gun" && this.last.mode !== "machine-gun") {
       const graph = this.graph!;
@@ -722,6 +732,40 @@ export class TankVehicleAudio {
     source.onended = () => {
       for (const node of nodes) node.disconnect();
     };
+  }
+
+  private m2Voice() {
+    if (!this.m2Burst || !this.context) return undefined;
+    if (this.m2?.context !== this.context)
+      this.m2 = new M2Voice(this.context, this.m2Burst);
+    return this.m2;
+  }
+
+  /**
+   * The loader's M2, round by round from the burst recording, on the gun's
+   * own cadence; a low thump under each report gives it weight in the chest.
+   * Out in the hatch it is right beside the loader; inside it is the roof.
+   */
+  private m2Rounds(count: number, outside: boolean, now: number) {
+    const graph = this.graph!;
+    const out = outside ? graph.master : graph.cabin;
+    const voice = this.m2Voice();
+    if (!voice) {
+      for (let i = 0; i < count; i++)
+        this.play("m2", now + i * MG_RULES.interval, {
+          world: outside,
+          gain: outside ? 0.95 : 0.6,
+          pan: outside ? 0.1 : 0,
+        });
+      return;
+    }
+    for (const at of voice.fire(count, now, out, outside ? 1 : 0.55))
+      this.play("m2", at, {
+        gain: outside ? 0.5 : 0.3,
+        lowpass: 200,
+        detune: -200,
+        destination: out,
+      });
   }
 
   /** A random loaded take of `family` (`family` itself or `family-1`, `family-2`…). */
@@ -919,6 +963,17 @@ export class TankVehicleAudio {
         if (response.ok) {
           const manifest = await response.json();
           files = { ...manifest.callouts, ...manifest.samples };
+          const burst = parseM2Burst(manifest.m2Burst);
+          if (burst)
+            void fetch(base + burst.file)
+              .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject()))
+              .then((data) => context.decodeAudioData(data))
+              .then((buffer) => {
+                this.m2Burst = { ...burst, buffer };
+              })
+              .catch(() => {
+                /* synthesis stands in */
+              });
         }
       } catch {
         return;

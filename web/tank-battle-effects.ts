@@ -3,6 +3,7 @@ import type { TankState } from "./tank-core";
 import type { SceneQuality } from "./tank-scene-quality";
 import { BOW_MG, MG_RULES } from "./tank-settings";
 import { M1919_TRACER, M2_TRACER, TracerRounds } from "./tank-tracers";
+import { HullRock, ViewJolt, barrelTravel, reducedMotion } from "./tank-recoil";
 
 /**
  * Presentation-only battle effects in the spirit of arcade tank games:
@@ -18,15 +19,6 @@ const BUDGET: Record<SceneQuality, { capacity: number; density: number }> = {
   medium: { capacity: 3200, density: 1 },
   high: { capacity: 5000, density: 1.4 },
 };
-
-const RECOIL = {
-  /** Barrel travel back into the turret, metres. */
-  barrel: 0.42,
-  /** Peak hull pitch from the shot, radians. */
-  hull: 0.03,
-  /** Suspension rebound frequency, Hz. */
-  rebound: 1.7,
-} as const;
 
 /**
  * Sprite cells in the two atlases rendered by tools/fx/make_fx_textures.py:
@@ -369,6 +361,8 @@ export interface EffectAnchors {
   enemyMuzzle(id: number): THREE.Object3D | undefined;
   /** The loader's own M2, present only in the machine-gun view. */
   mg?: { muzzle: THREE.Object3D; eject: THREE.Object3D };
+  /** Which crew seat this client is in; the eyepiece jolt depends on it. */
+  view?: "driver" | "gunner" | "machine-gun";
 }
 
 export class BattleEffects {
@@ -376,6 +370,11 @@ export class BattleEffects {
   private smoke: Particles;
   /** Machine-gun rounds in flight. */
   private rounds = new TracerRounds();
+  /** Our hull rocking on its suspension; every crew view rides on it. */
+  private hull = new HullRock();
+  /** The crew's eyepieces jarred by our own gun. */
+  private jolt = new ViewJolt();
+  private still = reducedMotion();
   private maps: THREE.Texture[];
   private lights: THREE.PointLight[] = [];
   private flashes: {
@@ -509,6 +508,8 @@ export class BattleEffects {
     return (
       this.glow.alive + this.smoke.alive + this.rings.alive > 0 ||
       this.rounds.flying > 0 ||
+      this.hull.moving ||
+      this.jolt.moving ||
       this.embers.length > 0 ||
       this.decals.length > 0 ||
       this.time - this.firedAt < 1.4 ||
@@ -535,8 +536,18 @@ export class BattleEffects {
       for (const i of w.impacts) this.impacts.add(i.id);
     }
 
-    if (w.shotsFired > this.shots) this.firedAt = now;
+    if (w.shotsFired > this.shots) {
+      this.firedAt = now;
+      // The gunner's eyepiece is bolted to the gun mount and takes the full
+      // jolt; the driver feels it through the hull; up in the hatch the
+      // loader is beside the blast.
+      this.jolt.hit(
+        anchors.view === "driver" ? 0.45 : anchors.view === "gunner" ? 1 : 0.7,
+      );
+    }
     this.shots = w.shotsFired;
+    this.hull.update(state);
+    this.jolt.step(now);
 
     // M2 rounds race out from the muzzle the loader sees (the host traces
     // them from his eye, which the barrel converges on); elsewhere they leave
@@ -873,33 +884,35 @@ export class BattleEffects {
     }
   }
 
-  /** Barrel slides back into the mantlet, then runs out. Call after aim is posed. */
+  /**
+   * The gun recoils through its cradle: about 0.30 m in 45 ms, a short dwell,
+   * then the recuperator runs it out into battery. Call after aim is posed.
+   */
   recoilBarrel(elevation: THREE.Object3D) {
     elevation.position.sub(this.recoilOffset);
-    const t = this.time - this.firedAt;
-    const travel =
-      t < 0 || t > 1.2
-        ? 0
-        : t < 0.035
-          ? RECOIL.barrel * (t / 0.035)
-          : RECOIL.barrel * Math.exp(-(t - 0.035) / 0.18);
+    const travel = barrelTravel(this.time - this.firedAt);
     this.recoilOffset.set(0, 0, travel).applyQuaternion(elevation.quaternion);
     elevation.position.add(this.recoilOffset);
   }
 
-  /** Hull pitches up and squats on its rear suspension, then rocks back. */
-  rockHull(root: THREE.Object3D, turretYaw: number, hullPitch = 0) {
+  /** The hull rocks back on its suspension from the shot, then settles. */
+  rockHull(root: THREE.Object3D, hullPitch = 0) {
     root.rotation.order = "YXZ";
-    const t = this.time - this.firedAt;
-    const rock =
-      t < 0 || t > 1.4
-        ? 0
-        : RECOIL.hull *
-          (1 - Math.exp(-t / 0.025)) *
-          Math.exp(-t / 0.32) *
-          Math.cos(2 * Math.PI * RECOIL.rebound * t);
-    root.rotation.x = hullPitch + rock * Math.cos(turretYaw);
-    root.rotation.z = rock * Math.sin(turretYaw);
+    root.rotation.x = hullPitch + this.hull.pitch.x;
+    root.rotation.z = this.hull.roll.x;
+  }
+
+  /**
+   * Ride the crew view on the rocking hull and jar it with our own shots.
+   * Hit and near-blast shake comes from the camera preferences instead.
+   */
+  recoilView(
+    camera: THREE.PerspectiveCamera,
+    tank?: { x: number; y?: number; z: number; yaw: number },
+  ) {
+    if (this.still) return;
+    if (tank) this.hull.carry(camera, tank);
+    this.jolt.apply(camera);
   }
 
   /**
@@ -1572,6 +1585,8 @@ export class BattleEffects {
 
   private reset() {
     this.rounds.clear();
+    this.hull.reset();
+    this.jolt.reset();
     this.glow.clear();
     this.smoke.clear();
     this.rings.clear();

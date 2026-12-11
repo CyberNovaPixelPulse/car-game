@@ -58,17 +58,28 @@ export function stepMachineGun(
   }
   mg.heat = Math.min(1, mg.heat + dt / MG_RULES.burst);
   if (now >= mg.nextShot) {
-    mg.nextShot = now + MG_RULES.interval;
+    // Hold the gun's own cadence through uneven frames: the next round is due
+    // one interval after this one was, not after the frame that noticed it.
+    // A fresh burst starts from the trigger.
+    const due = now - mg.nextShot < MG_RULES.interval ? mg.nextShot : now;
+    mg.nextShot = due + MG_RULES.interval;
     mg.shots++;
     belt.rounds--;
     if (belt.rounds === 0) belt.reloadUntil = now + MG_RULES.reload;
     mg.flashUntil = now + FIRING_FEEDBACK.machineGun;
     const y = (pose.y ?? 0) + 3.1;
     const from = [pose.x, y, pose.z];
+    // Recoil on the pintle: each round leaves a little off the line, and a
+    // long burst shakes the gun wider and walks it upward. Deterministic per
+    // round, so every client's gun twitches the way the round really went.
+    const spread = 0.0015 + 0.0045 * mg.heat;
+    const yaw = pose.yaw + Math.sin(mg.shots * 2.39) * spread;
+    const pitch =
+      pose.pitch + Math.cos(mg.shots * 1.73) * spread * 0.7 + mg.heat * 0.003;
     const to = [
-      pose.x + Math.sin(pose.yaw) * Math.cos(pose.pitch) * MG_RULES.range,
-      y + Math.sin(pose.pitch) * MG_RULES.range,
-      pose.z - Math.cos(pose.yaw) * Math.cos(pose.pitch) * MG_RULES.range,
+      pose.x + Math.sin(yaw) * Math.cos(pitch) * MG_RULES.range,
+      y + Math.sin(pitch) * MG_RULES.range,
+      pose.z - Math.cos(yaw) * Math.cos(pitch) * MG_RULES.range,
     ];
     const { fraction: nearest, target } = nearestHostileHit(
       from,
