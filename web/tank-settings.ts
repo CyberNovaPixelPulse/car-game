@@ -96,6 +96,30 @@ export const MG_RULES = {
   damage: 1.45,
   range: 100,
 } as const;
+/**
+ * How the loader changes the M2's belt, in seconds from the start of the
+ * host's reload: his left hand goes down to the ammunition can, draws the
+ * new belt's first round up into the feedway, slams the feed cover and racks
+ * the retracting slide once (the first pull of public/audio/mg-charge.mp3).
+ * Presentation only; MG_RULES.reload alone decides when the gun fires again.
+ */
+export const MG_RELOAD_MOTION = (() => {
+  const pull = Math.max(0.55, MG_RULES.reload - 0.5);
+  return {
+    /** His hand is at the can and takes the belt's first round. */
+    grab: 0.18,
+    /** That round is in the feedway. */
+    lift: pull - 0.23,
+    /** The feed cover is slammed shut on it. */
+    cover: pull - 0.19,
+    /** The slide pulled, held back, let go. */
+    pull,
+    back: pull + 0.18,
+    release: pull + 0.32,
+    /** His hand is back on the grip. */
+    done: pull + 0.7,
+  };
+})();
 export const SMOKE_SECONDS = 8;
 export const SMOKE_RADIUS = 5;
 export const LAST_SEEN_SECONDS = 2.5;

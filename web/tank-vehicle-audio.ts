@@ -1,6 +1,12 @@
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
-import { AIMING, DRIVING, ENGINE, MG_RULES } from "./tank-settings";
+import {
+  AIMING,
+  DRIVING,
+  ENGINE,
+  MG_RELOAD_MOTION,
+  MG_RULES,
+} from "./tank-settings";
 import { M2Voice, parseM2Burst, type M2Burst } from "./tank-m2-audio";
 import type { ShellType } from "./tank-weapons";
 import { BattleSounds, type PlayOptions } from "./tank-battle-audio";
@@ -115,6 +121,8 @@ export class TankVehicleAudio {
     mode: "loading" as TankState["weapon"]["mode"],
     step: 0,
     failed: false,
+    /** When the M2's belt change under way ends; 0 if none. */
+    reload: 0,
   };
   private load = 0;
   private strain = 0;
@@ -414,6 +422,7 @@ export class TankVehicleAudio {
       mode: w.mode,
       step: Math.floor(w.loadProgress * 4),
       failed: state.battle.failed,
+      reload: w.mg.belt?.reloadUntil ?? 0,
     };
   }
 
@@ -613,6 +622,16 @@ export class TankVehicleAudio {
         for (const at of [0.15, 0.44, 1.02, 1.32])
           this.play("handle", now + at, { gain: 0.6, destination });
     }
+    // A fresh belt going into the M2: each of its sounds is cued as its
+    // moment comes up on the shared clock, so a pause holds the rest back.
+    const reloadUntil = w.mg.belt?.reloadUntil ?? 0;
+    if (reloadUntil > 0) {
+      const start = reloadUntil - MG_RULES.reload;
+      // Its first frame cues everything up to now, early sounds included.
+      const from =
+        reloadUntil === this.last.reload ? this.last.time - start : -Infinity;
+      this.m2Reload(from, state.time - start, outside, now);
+    }
     // The semi-automatic breech throws the case when the ejection completes.
     if (this.last.chamber === "ejecting" && w.chamber !== "ejecting") {
       // Breech block drops open, the extractor flicks the case out, and it
@@ -629,6 +648,40 @@ export class TankVehicleAudio {
       this.play("ram", now, { gain: 0.5 });
       this.play("breech", now + 0.13, { gain: 0.55 });
       this.callout(w.chamberShell ?? "he", now + 0.5);
+    }
+  }
+
+  /**
+   * A fresh belt going into the M2, between `from` and `to` seconds after it
+   * began, in step with the loader's hands (MG_RELOAD_MOTION): the feed cover
+   * unlatched, the belt dragged up out of the can, the cover banged shut on
+   * it, then one pull of the slide, the first of the recorded pair.
+   */
+  private m2Reload(from: number, to: number, outside: boolean, now: number) {
+    const graph = this.graph!;
+    const destination = outside ? graph.master : graph.cabin;
+    const { grab, cover, pull, release } = MG_RELOAD_MOTION;
+    const ahead = 0.1;
+    const cue = (at: number, kind: OneShot, options: PlayOptions) => {
+      // Each sound is scheduled once, a moment ahead; one long past is dropped.
+      if (at - ahead > from && at - ahead <= to && at >= to - 0.05)
+        this.play(kind, now + at - to, { destination, ...options });
+    };
+    const level = outside ? 1 : 0.5;
+    cue(0.02, "clunk", { gain: 0.5 * level, detune: 700 });
+    cue(grab, "rack", { gain: 0.55 * level, detune: 350 });
+    cue(cover, "breech", { gain: 0.5 * level, detune: 800 });
+    if (this.recorded.get("mg-charge"))
+      // The recording's first pull starts 0.12 s in; it is quiet again by 0.85.
+      cue(pull - 0.12, "handle", {
+        sample: "mg-charge",
+        slice: [0, 0.85],
+        gain: outside ? 0.95 : 0.45,
+        detune: 0,
+      });
+    else {
+      cue(pull + 0.03, "handle", { gain: 0.6 });
+      cue(release + 0.02, "handle", { gain: 0.6 });
     }
   }
 
@@ -728,7 +781,14 @@ export class TankVehicleAudio {
       // A recording already rings with the field it was made in.
       if (!preferred) tail.connect(graph.space);
     } else tail.connect(graph.cabin);
-    source.start(Math.max(context.currentTime, at));
+    const start = Math.max(context.currentTime, at);
+    if (options.slice) {
+      const [from, to] = options.slice;
+      const length = to - from;
+      level.gain.setValueAtTime(level.gain.value, start + length - 0.03);
+      level.gain.linearRampToValueAtTime(0, start + length);
+      source.start(start, from, length);
+    } else source.start(start);
     source.onended = () => {
       for (const node of nodes) node.disconnect();
     };

@@ -5,6 +5,8 @@ import { Spring } from "./tank-recoil";
 const PITCH = 0.0254;
 /** Seconds the feed slide takes to drag the belt one link into the gun. */
 const FEED = 0.045;
+/** Where a hand holds a round: its case, this far forward of the base. */
+const HOLD = 0.03;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -16,7 +18,10 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
  * feed slide drags the whole belt one link toward the gun: a round vanishes
  * into the feedway and the next comes up out of the can. The slack between
  * can and gun whips with each round's recoil and settles when the firing
- * stops. Four AP to one tracer, as the belt was loaded.
+ * stops. Four AP to one tracer, as the belt was loaded. Only the rounds left
+ * in the belt are drawn, so near the end its last round climbs out of the
+ * can and runs into the gun; a fresh belt is drawn up out of the can by its
+ * first round.
  */
 export class M2Belt {
   private ap: THREE.InstancedMesh;
@@ -118,8 +123,17 @@ export class M2Belt {
     };
   }
 
-  /** Per frame: `shots` is the gun's round count. */
-  update(shots: number, dt: number) {
+  /** How far a fresh belt's first round is from the feedway, metres. */
+  private lead(fresh: number) {
+    return (1 - clamp01(fresh)) * (this.length + 0.03);
+  }
+
+  /**
+   * Per frame. `shots` is the gun's round count and `rounds` what is left in
+   * its belt; while a fresh belt goes in, `fresh` is how far its first round
+   * has come from inside the can (0) to the feedway (1).
+   */
+  update(shots: number, rounds: number, fresh: number | undefined, dt: number) {
     if (Number.isNaN(this.fed) || shots < this.target)
       this.fed = this.target = shots;
     for (let round = this.target + 1; round <= shots; round++) {
@@ -135,10 +149,7 @@ export class M2Belt {
 
     let ap = 0,
       tracer = 0;
-    for (let round = Math.ceil(this.fed - 0.2); ; round++) {
-      const s = (round - this.fed) * PITCH;
-      if (s > this.length + 0.02) break;
-      if (s < -0.004) continue;
+    const place = (round: number, s: number) => {
       const point = this.at(Math.max(0, s));
       // The hanging middle of the belt moves most; the ends are held.
       const hang = Math.sin(Math.PI * clamp01(s / this.length));
@@ -158,11 +169,46 @@ export class M2Belt {
           this.tracer.setMatrixAt(tracer++, this.m);
       } else if (ap < this.ap.instanceMatrix.count)
         this.ap.setMatrixAt(ap++, this.m);
+    };
+    // The belt in the gun runs back from the feedway to its last round.
+    const end = this.target + Math.max(0, rounds);
+    for (let round = Math.ceil(this.fed - 0.2); round < end; round++) {
+      const s = (round - this.fed) * PITCH;
+      if (s > this.length + 0.02) break;
+      if (s >= -0.004) place(round, s);
+    }
+    // A fresh belt coming up out of the can behind its first round. Once in
+    // the feedway it lies just where the loaded belt will.
+    if (fresh !== undefined && rounds <= 0) {
+      const lead = this.lead(fresh);
+      for (let k = 0; lead + k * PITCH <= this.length + 0.02; k++)
+        place(this.target + k, lead + k * PITCH);
     }
     this.ap.count = ap;
     this.tracer.count = tracer;
     this.ap.instanceMatrix.needsUpdate = true;
     this.tracer.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * Where his hand holds a fresh belt's first round (`fresh` as in update),
+   * in world space; at the can's mouth until the round comes out of it.
+   */
+  holdPoint(fresh: number, out: THREE.Vector3) {
+    const point = this.at(Math.min(this.length, this.lead(fresh)));
+    this.ap.updateWorldMatrix(true, false);
+    return this.ap.localToWorld(out.set(point.x, point.y, this.plane - HOLD));
+  }
+
+  /** The feed cover slammed on the belt: the slack jumps. */
+  jolt(strength: number) {
+    this.swing.kick(0.2 * strength);
+    this.twist.kick(-0.4 * strength);
+  }
+
+  /** Rounds drawn now (AP, tracer), for checks. */
+  get drawn() {
+    return [this.ap.count, this.tracer.count] as const;
   }
 
   get moving() {

@@ -19,6 +19,8 @@ export interface PlayOptions {
   prefer?: string;
   /** Route straight here instead of by kind and listener position. */
   destination?: AudioNode;
+  /** Play only this stretch of the recording, seconds; it fades out at the end. */
+  slice?: [from: number, to: number];
 }
 export type Play = (kind: OneShot, at: number, options?: PlayOptions) => void;
 

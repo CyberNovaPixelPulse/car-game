@@ -95,6 +95,7 @@ if (mode === "status") {
               "tools/tank-core.test.ts",
               "tools/tank-hull-pose.test.ts",
               "tools/tank-machine-gun.test.ts",
+              "tools/tank-m2-belt.test.ts",
               "tools/tank-occupation.test.ts",
               "tools/tank-terrain.test.ts",
               "tools/hill192-recon.test.ts",
