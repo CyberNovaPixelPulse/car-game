@@ -90,8 +90,6 @@ if (mode === "status") {
               "tsx",
               "--test",
               "tools/validation-policy.test.ts",
-              "tools/crew-body.test.ts",
-              "tools/gunner-crew-pose.test.ts",
               "tools/hill192-art.test.ts",
               "tools/tank-mechanical-audio.test.ts",
               "tools/tank-core.test.ts",

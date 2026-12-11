@@ -28,7 +28,6 @@ import { battleProjection, battleView } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
 import { DriverCockpit } from "./tank-driver-cockpit";
 import { DRIVER_VIEW } from "./tank-driver-view";
-import { TankGunnerControls } from "./tank-gunner-controls";
 import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 
 /** Metres from the eye within which an enemy tank keeps full detail. */
@@ -61,9 +60,6 @@ export class TankScene {
   private hill192 = false;
   private hill192Art?: ReturnType<typeof buildHill192>;
   private sun!: THREE.DirectionalLight;
-  private driverArmour?: Promise<boolean>;
-  private gunnerControls?: TankGunnerControls;
-  private gunnerControlsReady?: Promise<boolean>;
   private player!: VehicleModel;
   private width = 0;
   private height = 0;
@@ -147,35 +143,9 @@ export class TankScene {
     this.scene.add(this.tank);
     this.scene.add(this.mount);
     if (this.view === "driver") {
-      // The render camera looks down at the cockpit; the vision block stays level.
-      const level = new THREE.Group();
-      level.rotation.x = DRIVER_VIEW.cameraPitch;
-      this.mount.add(level);
-      this.driverArmour = buildDriverArmour(
-        level,
-        this.assets.manager,
-        () => this.disposed,
-      ).catch(() => false);
+      buildDriverArmour(this.camera);
       this.cockpit = new DriverCockpit();
       this.scene.add(this.camera);
-    }
-    if (this.view === "gunner") {
-      this.gunnerControlsReady = TankGunnerControls.load(
-        this.assets.manager,
-        () => this.disposed,
-      )
-        .then((controls) => {
-          if (!controls) return false;
-          if (this.disposed) {
-            disposeArt(controls.root);
-            return false;
-          }
-          this.gunnerControls = controls;
-          this.mount.add(controls.root);
-          this.lastVisual = "";
-          return true;
-        })
-        .catch(() => false);
     }
     if (this.view === "machine-gun") {
       this.m2 = new M2Mount(
@@ -244,13 +214,7 @@ export class TankScene {
     await this.assets.wait();
     if (this.hill192Art && !(await this.hill192Art.ready))
       throw new Error("無法載入 192 高地場景，請重試準備。");
-    const driverArmourReady = await this.driverArmour;
-    const gunnerControlsReady = await this.gunnerControlsReady;
     if (this.disposed) throw new Error("視野準備已取消。");
-    if (driverArmourReady === false)
-      throw new Error("無法載入駕駛觀察窗，請重試準備。");
-    if (gunnerControlsReady === false)
-      throw new Error("無法載入砲手動作，請重試準備。");
     this.render(state); // Instantiate authority-provided vehicle art, without advancing any rules.
     await this.assets.wait();
     if (this.disposed) throw new Error("視野準備已取消。");
@@ -300,8 +264,6 @@ export class TankScene {
     const visual = [
       pose,
       headStamp(offset),
-      this.gunnerControls && state.turret.yawRate,
-      this.gunnerControls && state.turret.pitchRate,
       aimState.yaw,
       aimState.pitch,
       state.weapon.targets.map((e) => e.phase).join(),
@@ -381,7 +343,6 @@ export class TankScene {
     this.mount.quaternion.copy(this.camera.quaternion);
     this.camera.getWorldDirection(this.sightDirection);
     applyHeadOffset(this.camera, offset, this.view === "driver");
-    this.gunnerControls?.pose(state.turret, offset);
     if (this.view !== "driver") {
       this.sight ??=
         this.canvas.parentElement?.querySelector<HTMLElement>(".sight") ??
