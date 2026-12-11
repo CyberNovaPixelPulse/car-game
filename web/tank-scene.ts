@@ -7,6 +7,7 @@ import {
   noteRenderer,
 } from "./tank-vehicle-model";
 import { M2Mount } from "./tank-m2-mount";
+import { reducedMotion } from "./tank-recoil";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import { disposeArt } from "./tank-art-materials";
@@ -39,6 +40,7 @@ export class TankScene {
   private mgFlash!: MuzzleFlash;
   /** The loader's M2 on its cradle; it bucks back with every round. */
   private m2?: M2Mount;
+  private still = reducedMotion();
   private enemyFlashes = new Map<number, MuzzleFlash>();
   private camera = new THREE.PerspectiveCamera(65, 1, 0.1, 180);
   private assets = new ArtPreparation();
@@ -241,8 +243,6 @@ export class TankScene {
     this.tank.rotation.y = -t.yaw;
     this.turret.rotation.y = -state.turret.yaw;
     this.elevation.rotation.x = state.turret.pitch;
-    this.effects.recoilBarrel(this.elevation);
-    this.effects.rockHull(this.tank, state.turret.yaw);
     const view = battleView(
       t,
       this.view === "machine-gun" ? state.weapon.mg : state.turret,
@@ -326,7 +326,12 @@ export class TankScene {
         : undefined,
       view: this.view,
     });
-    this.effects.shakeCamera(this.camera);
+    // After the effects have taken this frame's shot into account: the barrel
+    // recoils, the hull rocks, and the crew view rides on the hull.
+    this.effects.recoilBarrel(this.elevation);
+    this.effects.rockHull(this.tank);
+    this.effects.shakeCamera(this.camera, state.tank);
+    this.m2?.view.apply(this.camera, this.still ? 0 : 1);
     this.effects.setLens(
       this.camera,
       this.renderer.getDrawingBufferSize(this.lensSize).y,

@@ -18,9 +18,11 @@ bore axis at the rear face of the receiver (the back plate is behind it).
 In the game (three.js axes from the glTF exporter): game (x, y, z) =
 Blender (x, z, -y), so the muzzle is at game z = -MUZZLE_Y.
 
-Nodes the game uses: `muzzle` (flash, smoke and tracers start here),
-`eject` (spent cases drop from the bottom of the receiver here) and
-`charging_handle` (slides back along game +Z when the loader racks it).
+Nodes the game uses: `barrel` (the heavy barrel, which recoils about an
+inch inside its support with every round), `muzzle` on it (flash, smoke and
+tracers start here), `eject` (spent cases drop from the bottom of the
+receiver here) and `charging_handle` (slides back along game +Z when the
+loader racks it).
 
 python3 tools/blender/m2hb.py -- [--out public/art/weapons/m2hb.glb]
     [--preview out.png] [--tex 2048]
@@ -230,7 +232,7 @@ def back_plate(k, g):
     k.box(g, (0.016, 0.01, 0.012), (0, -0.05, 0.016), mat="park", bevel=0.002)
 
 
-def barrel(k, g):
+def barrel_support(k, g):
     y0, y1 = SUPPORT
     length = y1 - y0
     jacket = [(0, 0), (0.037, 0), (0.037, 0.014), (0.0335, 0.017), (0.0335, length - 0.022), (0.0295, length - 0.018), (0.0295, length), (0.0, length)]
@@ -243,7 +245,10 @@ def barrel(k, g):
             n = Vector((math.cos(a), 0, math.sin(a)))
             loc = Vector((0, y0 + h, 0)) + n * 0.0335
             k.disc(g, 0.0075, tuple(loc), tuple(n), "dark", depth=0.0016)
-    b0 = y1 - 0.02
+
+
+def barrel(k, g):
+    b0 = SUPPORT[1] - 0.02
     blen = MUZZLE_Y - b0
     prof = [(0, 0), (0.0228, 0), (0.0226, 0.05), (0.0212, 0.3), (0.0198, blen - 0.012), (0.0201, blen - 0.008), (0.0201, blen - 0.002), (0.019, blen), (0.0075, blen), (0.0066, blen - 0.004), (0.0066, blen - 0.06), (0.0, blen - 0.06)]
     k.lathe(g, prof, 40, (0, b0, 0), AXIS, mat="barrel", smooth=50)
@@ -360,7 +365,7 @@ def build(k):
     root = C.empty("m2hb")
     receiver(k, "gun")
     back_plate(k, "gun")
-    barrel(k, "gun")
+    barrel_support(k, "gun")
     slide_rail(k, "gun")
     cradle(k, "gun")
     ammo_can(k, "gun")
@@ -371,9 +376,13 @@ def build(k):
     hm = k.realise("handle", "charging_handle_mesh", {"dirt": 0.0})
     handle = C.empty("charging_handle", (side_x(1, 0.012), SLIDE_REST, 0.03), root)
     C.parent_keep(hm, handle)
-    C.empty("muzzle", (0, MUZZLE_Y, 0), root)
+    barrel(k, "barrel")
+    bm = k.realise("barrel", "barrel_mesh", {"dirt": 0.0})
+    tube = C.empty("barrel", (0, SUPPORT[1] - 0.02, 0), root)
+    C.parent_keep(bm, tube)
+    C.empty("muzzle", (0, MUZZLE_Y, 0), tube)
     C.empty("eject", (0, 0.515, REC_BOT - 0.005), root)
-    return root, [body, hm]
+    return root, [body, hm, bm]
 
 
 def bake(meshes, tex, work, samples):

@@ -8,6 +8,8 @@ import type { TankState } from "./tank-core";
 import { LoaderHands } from "./tank-loader-hands";
 import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 import type { ShellType } from "./tank-weapons";
+import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
+import { WEAPON_TIMING } from "./tank-settings";
 
 /** The loader's eye, standing at his place behind the breech or ducked down.
  * Keep in step with CAMERA in tools/blender/interior.py. */
@@ -61,6 +63,10 @@ export class TankInteriorScene {
   private envMap?: THREE.Texture;
   private dirty = true;
   private visualStamp = "";
+  /** The tank rocking under the loader, and his head jarred by the breech. */
+  private hull = new HullRock();
+  private jolt = new ViewJolt();
+  private shots = -1;
   private width = 0;
   private height = 0;
   private reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
@@ -226,6 +232,14 @@ export class TankInteriorScene {
   }
   render(state: TankState) {
     const w = state.weapon;
+    this.hull.update(state);
+    this.jolt.step(state.time);
+    // The breech slams back right beside him.
+    if (this.shots >= 0 && w.shotsFired > this.shots) this.jolt.hit(0.6);
+    this.shots = w.shotsFired;
+    const sinceShot = state.time - (w.ejectAt - WEAPON_TIMING.eject);
+    const shaking =
+      !this.reducedMotion && (this.jolt.moving || this.hull.moving);
     // An enclosed, motionless workplace does not need to redraw the world at
     // every host/UI tick. All authority clocks still advance outside this view.
     const tail =
@@ -240,7 +254,11 @@ export class TankInteriorScene {
       Math.floor(w.loadProgress * 90),
       w.crouching,
       stunned,
-      motion || w.jam.active ? Math.floor(state.time * 30) : "still",
+      shaking || (w.shotsFired > 0 && sinceShot >= 0 && sinceShot < 0.8)
+        ? Math.floor(state.time * 60)
+        : motion || w.jam.active
+          ? Math.floor(state.time * 30)
+          : "still",
     ].join(":");
     if (!this.dirty && stamp === this.visualStamp) return;
     this.dirty = false;
@@ -250,15 +268,25 @@ export class TankInteriorScene {
         ? THREE.MathUtils.clamp(1 - (w.ejectAt - state.time) / 0.8, 0, 1)
         : 1;
     const recovery = state.time - w.ejectAt;
-    // The ring slams back, then the recuperator runs it out again.
+    // The ring slams back, dwells, then the recuperator runs it out again.
     this.recoil.position.z =
-      w.chamber === "ejecting" ? RECOIL * (1 - eject) * (1 - eject) : 0;
+      w.shotsFired > 0 ? barrelTravel(sinceShot, RECOIL) : 0;
     this.block.position.y = w.chamber === "loaded" ? 0 : -BLOCK_DROP;
     const tilt = stunned && !this.reducedMotion ? 0.025 : 0;
     const stance = w.crouching ? STANCE.crouching : STANCE.standing;
     this.camera.position.copy(stance.eye);
     this.camera.lookAt(stance.look);
     this.camera.rotation.z += tilt;
+    if (!this.reducedMotion) {
+      this.jolt.apply(this.camera);
+      // His head lags the rocking turret a little, so the steel around him
+      // seems to sway: the hull's rock, turned into the turret's frame.
+      const yaw = state.turret.yaw;
+      const p = this.hull.pitch.x,
+        r = this.hull.roll.x;
+      this.camera.rotateX(-0.4 * (p * Math.cos(yaw) + r * Math.sin(yaw)));
+      this.camera.rotateZ(-0.4 * (r * Math.cos(yaw) - p * Math.sin(yaw)));
+    }
     this.round.visible = w.chamber === "loading";
     for (const [type, model] of this.roundModels)
       model.visible = type === w.selectedShell;

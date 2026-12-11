@@ -62,6 +62,37 @@ export interface EnemyTarget {
   readyAt: number;
   fireAt: number;
   flashUntil: number;
+  /** Host-side tactics memory (web/tank-enemies.ts); absent in older snapshots. */
+  lastHp?: number;
+  /** World bearing, from our tank, of the flank this crew works round to. */
+  flank?: number;
+  /** Which way it last sidestepped (+1 or -1); it alternates. */
+  side?: number;
+  /** Earliest time it will dodge our gun again. */
+  nextDodge?: number;
+  /** Since when our loaded gun has been laid on it. */
+  aimedSince?: number;
+  /** A move in progress: dodging our gun, hiding behind cover or relocating. */
+  tactic?: EnemyTactic;
+}
+export interface EnemyTactic {
+  kind: "dodge" | "hide" | "relocate";
+  x: number;
+  z: number;
+  until: number;
+  /** Index of the cover it hides behind; the spot follows our tank. */
+  cover?: number;
+}
+const finiteOrAbsent = (...values: unknown[]) =>
+  values.every((v) => v === undefined || Number.isFinite(v));
+function validTactics(t: EnemyTarget) {
+  return (
+    finiteOrAbsent(t.lastHp, t.flank, t.side, t.nextDodge, t.aimedSince) &&
+    (t.tactic === undefined ||
+      (["dodge", "hide", "relocate"].includes(t.tactic.kind) &&
+        [t.tactic.x, t.tactic.z, t.tactic.until].every(Number.isFinite) &&
+        finiteOrAbsent(t.tactic.cover)))
+  );
 }
 export interface BowGun {
   heat: number;
@@ -531,6 +562,7 @@ export function validWeapon(w: WeaponState | undefined): w is WeaponState {
           t.fireAt,
         ].every(Number.isFinite) &&
         ["panzer", "tiger"].includes(t.kind) &&
+        validTactics(t) &&
         [
           "approaching",
           "aiming",
