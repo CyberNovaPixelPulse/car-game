@@ -16,6 +16,10 @@ export interface PlayOptions {
   world?: boolean;
   /** Name of a recorded sample (public/audio/manifest.json) to use instead, if loaded. */
   sample?: string;
+  /** Recorded takes to prefer (`name` or `name-1`, `name-2`…); synthesis if none loaded. */
+  prefer?: string;
+  /** Route straight here instead of by kind and listener position. */
+  destination?: AudioNode;
 }
 export type Play = (kind: OneShot, at: number, options?: PlayOptions) => void;
 
@@ -159,9 +163,12 @@ export class BattleSounds {
     const shots = w.mg.shots - this.mgShots;
     for (let i = 0; i < Math.min(shots, 3); i++) {
       const at = now + i * MG_RULES.interval;
+      // The crew's own M2 recording, a round at a time; it carries its own
+      // ring-out, so successive rounds overlap into a natural burst.
       play("m2", at, {
+        prefer: "mg-shot",
         world: listener.outside,
-        gain: listener.outside ? 1 : 0.65,
+        gain: listener.outside ? 0.95 : 0.6,
         pan: listener.outside ? 0.1 : 0,
       });
       // Brass and links rain onto the turret roof with nearly every round.

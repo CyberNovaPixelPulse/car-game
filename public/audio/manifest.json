@@ -6,6 +6,13 @@
     "loader-ready-smoke": ""
   },
   "samples": {
-    "cannon": "cannon-sfxengine.mp3"
+    "cannon": "cannon-sfxengine.mp3",
+    "engine-start": "engine-start.mp3",
+    "engine-drive": "engine-drive.mp3",
+    "engine-run": "engine-run.wav",
+    "mg-charge": "mg-charge.mp3",
+    "mg-shot-1": "mg-shot-1.mp3",
+    "mg-shot-2": "mg-shot-2.mp3",
+    "mg-shot-3": "mg-shot-3.mp3"
   }
 }
