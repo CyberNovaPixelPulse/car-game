@@ -68,8 +68,8 @@ export class TankInteriorScene {
   private jolt = new ViewJolt();
   private shots = -1;
   private hitAt = Number.NaN;
-  /** Camera shake on or off (the station's 畫面晃動 button). */
-  private shake = true;
+  /** Strength of the breech and hit shake, 0 to 1 (the 鏡頭震動 settings). */
+  private shake = 1;
   private width = 0;
   private height = 0;
   private reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
@@ -201,8 +201,9 @@ export class TankInteriorScene {
   invalidate() {
     this.dirty = true;
   }
-  setShake(enabled: boolean) {
-    this.shake = enabled;
+  setShake(scale: number) {
+    if (scale === this.shake) return;
+    this.shake = scale;
     this.dirty = true;
   }
 
@@ -250,7 +251,7 @@ export class TankInteriorScene {
       this.jolt.hit(1.7);
     this.hitAt = state.battle.lastHitAt;
     const sinceShot = state.time - (w.ejectAt - WEAPON_TIMING.eject);
-    const shaking = this.shake && (this.jolt.moving || this.hull.moving);
+    const shaking = this.shake > 0 && (this.jolt.moving || this.hull.moving);
     // An enclosed, motionless workplace does not need to redraw the world at
     // every host/UI tick. All authority clocks still advance outside this view.
     const tail =
@@ -288,15 +289,16 @@ export class TankInteriorScene {
     this.camera.position.copy(stance.eye);
     this.camera.lookAt(stance.look);
     this.camera.rotation.z += tilt;
-    if (this.shake) {
-      this.jolt.apply(this.camera);
+    if (this.shake > 0) {
+      this.jolt.apply(this.camera, this.shake);
       // His head lags the rocking turret a little, so the steel around him
       // seems to sway: the hull's rock, turned into the turret's frame.
       const yaw = state.turret.yaw;
       const p = this.hull.pitch.x,
         r = this.hull.roll.x;
-      this.camera.rotateX(-0.4 * (p * Math.cos(yaw) + r * Math.sin(yaw)));
-      this.camera.rotateZ(-0.4 * (r * Math.cos(yaw) - p * Math.sin(yaw)));
+      const lag = 0.4 * this.shake;
+      this.camera.rotateX(-lag * (p * Math.cos(yaw) + r * Math.sin(yaw)));
+      this.camera.rotateZ(-lag * (r * Math.cos(yaw) - p * Math.sin(yaw)));
     }
     this.round.visible = w.chamber === "loading";
     for (const [type, model] of this.roundModels)

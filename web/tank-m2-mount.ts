@@ -159,7 +159,7 @@ export class M2Mount {
           roughness: 0.9,
         });
         const gun = buildBrowning(this.content, steel, paint, 0, 0, 0, manager);
-        gun.traverse((object) => {
+        gun.root.traverse((object) => {
           if (object instanceof THREE.Mesh) object.castShadow = false;
         });
       },

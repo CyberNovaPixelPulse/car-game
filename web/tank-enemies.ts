@@ -4,6 +4,15 @@ import {
   FIRING_FEEDBACK,
 } from "./tank-settings";
 import { smokeBlocks, type SmokeCloud } from "./tank-smoke";
+import {
+  terrainHeightAt,
+  terrainSegmentHit,
+  type TerrainHeightGrid,
+} from "./tank-terrain";
+import {
+  FIRST_OCCUPATION_ENEMY_ID,
+  type OccupationEnemy,
+} from "./tank-occupation";
 import { boxHit, createEnemyTarget, type EnemyTarget } from "./tank-weapons";
 
 export { LAST_SEEN_SECONDS } from "./tank-settings";
@@ -13,6 +22,7 @@ export const ENEMY_LABELS = {
 } as const;
 interface Box {
   x: number;
+  y?: number;
   z: number;
   width: number;
   depth: number;
@@ -20,9 +30,63 @@ interface Box {
 }
 interface Vehicle {
   x: number;
+  y?: number;
   z: number;
   hp: number;
 }
+type EnemyShellEvent = { id: number; at: number } & (
+  | { kind: "hull-hit"; heading: number; damage: number }
+  | { kind: "muzzle" | "cover"; x: number; z: number }
+);
+const MAX_SHELL_EVENTS = 24;
+const SHELL_EVENT_RETENTION = 0.8;
+
+export function validEnemyShellEvents(
+  events: EnemyShellEvent[],
+  now: number,
+  shots: number,
+) {
+  if (!Array.isArray(events) || events.length > MAX_SHELL_EVENTS) return false;
+  const seen = new Set<string>();
+  for (const event of events) {
+    if (
+      !event ||
+      !Number.isSafeInteger(event.id) ||
+      event.id <= 0 ||
+      event.id > shots ||
+      !Number.isFinite(event.at) ||
+      event.at < 0 ||
+      event.at > now ||
+      now - event.at >= SHELL_EVENT_RETENTION
+    )
+      return false;
+    if (event.kind === "hull-hit") {
+      if (
+        !Number.isFinite(event.heading) ||
+        !Number.isFinite(event.damage) ||
+        event.damage <= 0
+      )
+        return false;
+    } else if (
+      (event.kind !== "muzzle" && event.kind !== "cover") ||
+      !Number.isFinite(event.x) ||
+      !Number.isFinite(event.z)
+    )
+      return false;
+    // A single projectile can have one muzzle and at most one terminal event.
+    const key = event.id + (event.kind === "muzzle" ? "-shot" : "-impact");
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
+}
+
+function recordShellEvent(battle: EnemyBattle, event: EnemyShellEvent) {
+  if (battle.shellEvents.length === MAX_SHELL_EVENTS)
+    battle.shellEvents.shift();
+  battle.shellEvents.push(event);
+}
+
 export interface EnemyBattle {
   wave: number;
   won: boolean;
@@ -32,15 +96,15 @@ export interface EnemyBattle {
     y: number;
     z: number;
     vx: number;
+    vy?: number;
     vz: number;
     damage: number;
     age: number;
   }[];
   shots: number;
+  shellEvents: EnemyShellEvent[];
   lastHitAt: number;
   lastDamage: number;
-  /** World heading the last shell that hit us was travelling. */
-  lastHitHeading?: number;
   failed: boolean;
 }
 export const createEnemyBattle = (): EnemyBattle => ({
@@ -48,6 +112,7 @@ export const createEnemyBattle = (): EnemyBattle => ({
   won: false,
   projectiles: [],
   shots: 0,
+  shellEvents: [],
   lastHitAt: -100,
   lastDamage: 0,
   failed: false,
@@ -57,8 +122,12 @@ function intersection(a: number[], b: number[], c: Box, margin = 0) {
   return boxHit(
     a,
     b,
-    [c.x - c.width / 2 - margin, 0, c.z - c.depth / 2 - margin],
-    [c.x + c.width / 2 + margin, c.height, c.z + c.depth / 2 + margin],
+    [c.x - c.width / 2 - margin, c.y ?? 0, c.z - c.depth / 2 - margin],
+    [
+      c.x + c.width / 2 + margin,
+      (c.y ?? 0) + c.height,
+      c.z + c.depth / 2 + margin,
+    ],
   );
 }
 /** Visibility graph around expanded cover corners: both crews can drive around solid cover. */
@@ -73,7 +142,12 @@ export function nextCoverWaypoint(
   const clear = (a: number[], b: number[]) =>
     !cover.some(
       (c) =>
-        intersection([a[0], 1, a[1]], [b[0], 1, b[1]], c, radius) !== undefined,
+        intersection(
+          [a[0], (c.y ?? 0) + 1, a[1]],
+          [b[0], (c.y ?? 0) + 1, b[1]],
+          c,
+          radius,
+        ) !== undefined,
     );
   if (clear(start, goal)) return goal;
   const nodes = [
@@ -114,6 +188,55 @@ export function nextCoverWaypoint(
   while (previous[next] > 0) next = previous[next];
   return nodes[next];
 }
+function moveEnemy(
+  enemy: EnemyTarget,
+  goal: Pick<Vehicle, "x" | "z">,
+  cover: readonly Box[],
+  maxStep: number,
+  terrain?: TerrainHeightGrid,
+) {
+  const [x, z] = nextCoverWaypoint(enemy, goal, cover);
+  const dx = x - enemy.x;
+  const dz = z - enemy.z;
+  const distance = Math.hypot(dx, dz);
+  if (distance <= 0.05) return;
+  const step = Math.min(distance, maxStep);
+  enemy.x += (dx / distance) * step;
+  enemy.z += (dz / distance) * step;
+  if (terrain) enemy.y = terrainHeightAt(terrain, enemy.x, enemy.z);
+  enemy.yaw = Math.atan2(dx, -dz);
+}
+
+function stepDeployment(
+  enemy: EnemyTarget,
+  deployment: NonNullable<OccupationEnemy["deployment"]>,
+  cover: readonly Box[],
+  dt: number,
+  terrain?: TerrainHeightGrid,
+) {
+  if (deployment.mode === "guard") {
+    enemy.phase = "guarding";
+    return;
+  }
+  const points = deployment.points;
+  let index = (enemy.patrolWaypoint ?? 0) % points.length;
+  if (Math.hypot(points[index].x - enemy.x, points[index].z - enemy.z) <= 0.35)
+    index = (index + 1) % points.length;
+  enemy.patrolWaypoint = index;
+  moveEnemy(
+    enemy,
+    points[index],
+    cover,
+    ENEMY_RULES.speed[enemy.kind] * dt * 0.65,
+    terrain,
+  );
+  const swing = angle(enemy.yaw - enemy.turretYaw);
+  enemy.turretYaw +=
+    Math.sign(swing) *
+    Math.min(Math.abs(swing), dt * ENEMY_RULES.turn[enemy.kind]);
+  enemy.phase = "patrolling";
+}
+
 /** Our tank as the enemy crews see it, with the bearing of our gun. */
 export interface Opponent extends Vehicle {
   yaw: number;
@@ -243,23 +366,46 @@ export function stepEnemies(
   dt: number,
   now: number,
   smoke: readonly SmokeCloud[],
+  terrain?: TerrainHeightGrid,
+  deployments?: readonly OccupationEnemy[],
   gun?: OpponentGun,
 ) {
   if (b.failed || b.won) return;
+  while (
+    b.shellEvents.length &&
+    now - b.shellEvents[0].at >= SHELL_EVENT_RETENTION
+  )
+    b.shellEvents.shift();
   for (const e of enemies) {
     if (e.hp <= 0) continue;
+    const eye = [e.x, (e.y ?? 0) + 2.4, e.z];
+    const aimHeight = (goal: Pick<Vehicle, "x" | "z">) =>
+      terrainHeightAt(terrain, goal.x, goal.z) + 2.4;
     const hiddenBySmoke = smokeBlocks(
       smoke,
-      [e.x, 2.4, e.z],
-      [tank.x, 2.4, tank.z],
+      eye,
+      [tank.x, (tank.y ?? 0) + 2.4, tank.z],
       now,
     );
-    const coverBlocked = (goal: Pick<Vehicle, "x" | "z">) =>
-      cover.some(
-        (c) =>
-          intersection([e.x, 2.4, e.z], [goal.x, 2.4, goal.z], c) !== undefined,
+    const blockedTo = (goal: Pick<Vehicle, "x" | "z">) => {
+      const sight = [goal.x, aimHeight(goal), goal.z];
+      return (
+        cover.some((c) => intersection(eye, sight, c) !== undefined) ||
+        (terrain !== undefined &&
+          terrainSegmentHit(terrain, eye, sight) !== undefined)
       );
-    const visible = !hiddenBySmoke && !coverBlocked(tank);
+    };
+    const playerBlocked = blockedTo(tank);
+    const deployment =
+      deployments?.[e.id - FIRST_OCCUPATION_ENEMY_ID]?.deployment;
+    const playerRange = Math.hypot(tank.x - e.x, tank.z - e.z);
+    const visible =
+      !hiddenBySmoke &&
+      !playerBlocked &&
+      (!deployment || playerRange < ENEMY_RULES.fireRange);
+    // Occupation garrisons hold their post and fight plainly; the evasive tactics
+    // belong to the wave crews.
+    const tactical = deployments === undefined;
     if (visible) {
       e.lastSeenX = tank.x;
       e.lastSeenZ = tank.z;
@@ -272,16 +418,26 @@ export function stepEnemies(
     // Smoke instead removes the live player position from ALL aim/path decisions.
     const goal = hiddenBySmoke ? { x: e.lastSeenX, z: e.lastSeenZ } : tank;
     const distance = Math.hypot(goal.x - e.x, goal.z - e.z);
+    if (
+      deployment &&
+      e.phase !== "warning" &&
+      (distance >= ENEMY_RULES.fireRange ||
+        (hiddenBySmoke ? !remembered : playerBlocked))
+    ) {
+      stepDeployment(e, deployment, cover, dt, terrain);
+      continue;
+    }
     // Lay the gun where a moving tank will be when the shell arrives.
-    const aim = visible
-      ? lead(
-          e,
-          tank,
-          e.phase === "warning"
-            ? Math.max(0, e.fireAt - now)
-            : ENEMY_RULES.warning,
-        )
-      : goal;
+    const aim =
+      visible && tactical
+        ? lead(
+            e,
+            tank,
+            e.phase === "warning"
+              ? Math.max(0, e.fireAt - now)
+              : ENEMY_RULES.warning,
+          )
+        : goal;
     const desired = bearing(e, aim);
     const searching = hiddenBySmoke && !remembered;
     const scan = searching
@@ -292,15 +448,17 @@ export function stepEnemies(
       : 0;
     const delta = angle(desired + scan - e.turretYaw);
     // Through the warning the gunner keeps tracking a target he can see.
-    const traverse = e.phase !== "warning" ? 1 : visible ? T.warningTrack : 0;
+    const traverse =
+      e.phase !== "warning" ? 1 : visible && tactical ? T.warningTrack : 0;
     e.turretYaw +=
       Math.sign(delta) *
       Math.min(Math.abs(delta), dt * ENEMY_RULES.turn[e.kind] * traverse);
-    const blocked = coverBlocked(goal);
+    const blocked = hiddenBySmoke ? blockedTo(goal) : playerBlocked;
     if (e.phase !== "warning") {
       // Our loaded gun laid on it, or a hit: sidestep out of the line.
       // The commander needs a moment to notice; a quick gunner gets his shot.
       const laid =
+        tactical &&
         visible &&
         !!gun?.loaded &&
         Math.abs(angle(gun.bearing - bearing(tank, e))) < T.threatCone;
@@ -364,6 +522,7 @@ export function stepEnemies(
           const step = Math.min(length, speed * dt);
           e.x += (dx / length) * step;
           e.z += (dz / length) * step;
+          if (terrain) e.y = terrainHeightAt(terrain, e.x, e.z);
           // Reversing into cover keeps the front armour toward us.
           const heading = Math.atan2(dx, -dz);
           e.yaw =
@@ -402,26 +561,39 @@ export function stepEnemies(
       e.phase = "warning";
       e.tactic = undefined;
       e.fireAt = now + ENEMY_RULES.warning;
+      if (terrain)
+        e.fireSlope = (aimHeight(goal) - eye[1]) / Math.max(1, distance);
     }
     if (e.phase === "warning" && now >= e.fireAt) {
       // Fire down the tracked heading; no gunner is perfect.
-      const yaw =
-        e.turretYaw + Math.sin((b.shots + 1) * 12.9898 + e.id) * T.aimError;
+      const yaw = tactical
+        ? e.turretYaw + Math.sin((b.shots + 1) * 12.9898 + e.id) * T.aimError
+        : e.turretYaw;
       const dx = Math.sin(yaw),
         dz = -Math.cos(yaw);
+      const y = (e.y ?? 0) + 2.4;
+      const vy = (e.fireSlope ?? 0) * ENEMY_RULES.projectileSpeed;
       e.flashUntil = now + FIRING_FEEDBACK.cannon;
       b.projectiles.push({
         id: ++b.shots,
         // Sweep from the firing hull: a muzzle projecting past a nearby wall must not skip it.
         x: e.x,
-        y: 2.4,
+        y,
         z: e.z,
         vx: dx * ENEMY_RULES.projectileSpeed,
+        ...(terrain ? { vy } : {}),
         vz: dz * ENEMY_RULES.projectileSpeed,
         // The three-wave operation gives a coordinated crew time to load, clear
         // jams and traverse the turret, while ignoring incoming fire still loses.
         damage: ENEMY_RULES.damage[e.kind],
         age: 0,
+      });
+      recordShellEvent(b, {
+        kind: "muzzle",
+        id: b.shots,
+        at: now,
+        x: e.x,
+        z: e.z,
       });
       e.readyAt =
         now +
@@ -431,12 +603,14 @@ export function stepEnemies(
       // Shoot and scoot: back into cover it can reach while reloading, out
       // again just before it is ready; otherwise shift position.
       const reload = e.readyAt - now;
-      const hide = hidingPlace(
-        e,
-        tank,
-        cover,
-        ENEMY_RULES.speed[e.kind] * Math.max(0, reload - T.hideMargin),
-      );
+      const hide = tactical
+        ? hidingPlace(
+            e,
+            tank,
+            cover,
+            ENEMY_RULES.speed[e.kind] * Math.max(0, reload - T.hideMargin),
+          )
+        : undefined;
       if (hide)
         e.tactic = {
           kind: "hide",
@@ -445,7 +619,7 @@ export function stepEnemies(
           cover: hide.cover,
           until: e.readyAt - T.leaveCover,
         };
-      else {
+      else if (tactical) {
         const spot = sidestep(e, tank, cover, T.relocate);
         if (spot)
           e.tactic = {
@@ -459,6 +633,7 @@ export function stepEnemies(
   b.projectiles = b.projectiles.filter((p) => {
     const from = [p.x, p.y, p.z];
     p.x += p.vx * dt;
+    p.y += (p.vy ?? 0) * dt;
     p.z += p.vz * dt;
     p.age += dt;
     const to = [p.x, p.y, p.z];
@@ -483,7 +658,21 @@ export function stepEnemies(
         tank.hp = Math.max(0, tank.hp - p.damage);
         b.lastHitAt = now;
         b.lastDamage = p.damage;
-        b.lastHitHeading = Math.atan2(p.vx, -p.vz);
+        recordShellEvent(b, {
+          kind: "hull-hit",
+          id: p.id,
+          at: now,
+          heading: Math.atan2(p.vx, -p.vz),
+          damage: p.damage,
+        });
+      } else {
+        recordShellEvent(b, {
+          kind: "cover",
+          id: p.id,
+          at: now,
+          x: from[0] + (to[0] - from[0]) * nearest,
+          z: from[2] + (to[2] - from[2]) * nearest,
+        });
       }
       return false;
     }

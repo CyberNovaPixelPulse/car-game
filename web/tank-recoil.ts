@@ -103,7 +103,9 @@ export class HullRock {
     ) {
       // The shell's blow shoves the hull the way it was flying: rearward
       // along the opposite bearing, so a hit on the bow rocks us back.
-      const heading = state.battle.lastHitHeading;
+      let heading: number | undefined;
+      for (const e of state.battle.shellEvents)
+        if (e.kind === "hull-hit" && e.at === hit) heading = e.heading;
       const from =
         heading === undefined
           ? Math.random() * Math.PI * 2
@@ -143,12 +145,16 @@ export class HullRock {
    * Move a crew camera with the hull: rotate it about the hull's pivot (the
    * tank's ground point) by the same pitch and roll the model shows.
    */
-  carry(camera: THREE.Object3D, tank: { x: number; z: number; yaw: number }) {
-    if (!this.moving) return;
-    this.origin.set(tank.x, 0, tank.z);
+  carry(
+    camera: THREE.Object3D,
+    tank: { x: number; y?: number; z: number; yaw: number },
+    scale = 1,
+  ) {
+    if (!this.moving || scale <= 0) return;
+    this.origin.set(tank.x, tank.y ?? 0, tank.z);
     this.e.set(0, -tank.yaw, 0);
     this.before.compose(this.origin, this.q.setFromEuler(this.e), this.one);
-    this.e.set(this.pitch.x, -tank.yaw, this.roll.x);
+    this.e.set(this.pitch.x * scale, -tank.yaw, this.roll.x * scale);
     this.after.compose(this.origin, this.q.setFromEuler(this.e), this.one);
     this.after.multiply(this.before.invert());
     camera.position.applyMatrix4(this.after);

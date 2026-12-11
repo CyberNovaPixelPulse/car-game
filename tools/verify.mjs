@@ -40,7 +40,7 @@ if (mode === "status") {
     pid: process.pid,
     scope:
       mode === "fast"
-        ? "typecheck + policy checks + test collection; no browsers/gameplay"
+        ? "typecheck + policy, game, crew pose and audio tests + relay health + browser test collection"
         : "requested bounded E2E; resource guard may reject before browser launch",
     status: "running",
     startedAt: new Date().toISOString(),
@@ -85,7 +85,22 @@ if (mode === "status") {
       : [
           [
             "node",
-            ["--import", "tsx", "--test", "tools/validation-policy.test.ts"],
+            [
+              "--import",
+              "tsx",
+              "--test",
+              "tools/validation-policy.test.ts",
+              "tools/hill192-art.test.ts",
+              "tools/tank-mechanical-audio.test.ts",
+              "tools/tank-core.test.ts",
+              "tools/tank-hull-pose.test.ts",
+              "tools/tank-machine-gun.test.ts",
+              "tools/tank-occupation.test.ts",
+              "tools/tank-terrain.test.ts",
+              "tools/hill192-recon.test.ts",
+              "tools/room-rules.test.ts",
+              "tools/peer-server.test.ts",
+            ],
           ],
           ["npm", ["run", "check"]],
           ["npx", ["--no-install", "playwright", "test", "--list"]],

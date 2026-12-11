@@ -1,6 +1,9 @@
+import { CrewCameraMotion } from "./tank-camera-motion";
+import type { CameraPreferences } from "./tank-motion-preferences";
 import type { CrewRole } from "./crew";
 import { validViewAspect } from "./tank-battle-view";
 import type { TankState } from "./tank-core";
+import { InteriorLook } from "./tank-interior-look";
 import { TankInteriorScene } from "./tank-interior-scene";
 import { TankScene } from "./tank-scene";
 import type { SceneQuality } from "./tank-scene-quality";
@@ -17,11 +20,13 @@ interface ViewCanvas<Scene> {
 
 interface RoleViews {
   context: RoleViewContext;
+  motion: CrewCameraMotion;
   phase: "preparing" | "ready" | "mounted";
   exterior?: ViewCanvas<TankScene>;
   interior?: ViewCanvas<TankInteriorScene>;
   loader?: {
     mgViewport: HTMLElement;
+    look: InteriorLook;
   };
   onRestoreError?: (error: unknown) => void;
 }
@@ -36,7 +41,6 @@ function artCanvas(label: string) {
 export class TankRoleViews {
   private current?: RoleViews;
   private quality: SceneQuality = "medium";
-  private shake = true;
 
   get preparing() {
     return this.current?.phase === "preparing";
@@ -119,16 +123,41 @@ export class TankRoleViews {
     }
   }
 
-  /** `keys` are this client's held keys, for the driver's cockpit controls. */
-  render(state: TankState, keys = 0) {
+  lookKey(code: string, down: boolean, repeat = false) {
+    return this.current?.loader?.look.key(code, down, repeat) ?? false;
+  }
+
+  releaseLook() {
+    this.current?.loader?.look.release();
+  }
+
+  render(
+    state: TankState,
+    paused: boolean,
+    preferences: CameraPreferences,
+    held = 0,
+  ) {
     const views = this.current;
     if (views?.phase !== "mounted") return;
+    const station =
+      views.context.role === "loader" ? state.weapon.mode : views.context.role;
+    const offset = views.motion.sample(state, station, paused, preferences);
+    // Our own recoil and hit jolts follow the same 鏡頭震動 settings.
+    const shake = preferences.enabled
+      ? preferences.overall * preferences.impact
+      : 0;
+    views.exterior?.scene.setShake(shake);
+    views.interior?.scene.setShake(shake);
     const loader = views.loader;
     if (!loader) {
-      views.exterior!.scene.render(state, keys);
+      views.exterior!.scene.render(state, offset, paused ? 0 : held);
       return;
     }
 
+    const lookYaw = loader.look.sample(
+      state.weapon.mode,
+      paused || state.battle.failed || state.battle.won,
+    );
     const machineGun = state.weapon.mode === "machine-gun";
     if (machineGun) {
       if (!views.exterior && views.onRestoreError) {
@@ -146,17 +175,13 @@ export class TankRoleViews {
         // Every time he comes up to the gun he racks the slide.
         views.exterior.scene.takeGun();
       }
-      views.exterior?.scene.render(state);
+      views.exterior?.scene.render(state, offset);
     } else {
-      views.exterior?.canvas.remove();
+      if (views.exterior?.canvas.isConnected) {
+        views.exterior.canvas.remove();
+      }
       views.interior!.scene.render(state);
     }
-  }
-
-  setShake(enabled: boolean) {
-    this.shake = enabled;
-    this.current?.exterior?.scene.setShake(enabled);
-    this.current?.interior?.scene.setShake(enabled);
   }
 
   setQuality(quality: SceneQuality) {
@@ -176,7 +201,11 @@ export class TankRoleViews {
 
   private begin(context: RoleViewContext) {
     this.clear();
-    const views: RoleViews = { context, phase: "preparing" };
+    const views: RoleViews = {
+      context,
+      phase: "preparing",
+      motion: new CrewCameraMotion(),
+    };
     this.current = views;
     return views;
   }
@@ -187,7 +216,6 @@ export class TankRoleViews {
       canvas,
       scene: new TankInteriorScene(canvas, this.quality),
     };
-    views.interior.scene.setShake(this.shake);
   }
 
   private createExterior(views: RoleViews) {
@@ -207,7 +235,6 @@ export class TankRoleViews {
         this.quality,
       ),
     };
-    views.exterior.scene.setShake(this.shake);
   }
 
   private attach(views: RoleViews, station: HTMLElement) {
@@ -217,7 +244,7 @@ export class TankRoleViews {
       const mgWorkspace = station.querySelector<HTMLElement>(".mg-workspace")!;
       const mgViewport =
         mgWorkspace.querySelector<HTMLElement>(".battle-viewport")!;
-      views.loader = { mgViewport };
+      views.loader = { mgViewport, look: new InteriorLook() };
       interiorViewport.prepend(views.interior!.canvas);
     } else {
       station

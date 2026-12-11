@@ -1,4 +1,28 @@
 import { DRIVER_VIEW, driverView } from "./tank-driver-view";
+import {
+  cannonPivot,
+  cannonWorldPose,
+  hullPoint,
+  type HullPose,
+  type TurretAim,
+} from "./tank-world-pose";
+
+/** Horizontal eye and sight line in the turret-fixed loader compartment. */
+export const INTERIOR_VIEW = {
+  eyeX: 1.35,
+  eyeZ: 1.55,
+  targetX: -0.05,
+  targetZ: -0.7,
+  standingTargetY: 1.16,
+} as const;
+
+/** Keep the authored horizontal workspace in frame as the HUD columns draw
+ * closer. Below a square viewport, further narrowing only widens the lens. */
+export function interiorFraming(aspect: number) {
+  const zoom = Math.min(1, aspect / (16 / 9));
+  const narrow = Math.min(0.4, 1 - zoom);
+  return { zoom, loadingYaw: 0.64 * narrow, repairYaw: -0.65 * narrow };
+}
 
 export type BattleView = "driver" | "gunner" | "machine-gun";
 export const EXTERIOR_VERTICAL_FOV = (65 * Math.PI) / 180;
@@ -38,11 +62,6 @@ export function driverOpeningOnScreen(aspect: number) {
   };
 }
 
-/** The 75 mm's bore line: the Sherman's M34A1 mount has its trunnions 0.78 m
- * ahead of the ring centre at the 88 in (2.24 m) fire height
- * (tools/blender/sherman.py TRUNNION). */
-export const GUN_TRUNNION = { forward: 0.78, height: 2.24 } as const;
-
 /**
  * The gunner watches the fight the way the commander does, head and
  * shoulders out of the split hatch on the right rear of the turret roof
@@ -50,32 +69,31 @@ export const GUN_TRUNNION = { forward: 0.78, height: 2.24 } as const;
  * the ring centre on the 2.68 m roof). He stands on its inboard side, so the
  * gunner's periscope ahead of the hatch sits low and to the right; the .50
  * cocked up on the pintle behind him passes overhead, out of the view unless
- * he lays the gun high. The view swings with the turret and is laid so it
- * crosses the gun's bore line `zero` metres out; the sight is drawn where the
- * bore line actually strikes.
+ * he lays the gun high. The hatch turns with the turret and tilts with the
+ * hull; the view is laid so it crosses the gun's bore line `zero` metres
+ * out, and the sight is drawn where the bore line actually strikes.
  */
 export const COMMANDER_HATCH = {
   right: 0.24,
   back: 0.3,
-  /** Eye height: head out of the hatch, a third of a metre over its rim. */
+  /** Eye height over the hull's ground point: head out of the hatch. */
   height: 3.08,
   zero: 25,
 } as const;
 
-/** Where the 75 mm's bore line starts (the trunnions) and which way it runs. */
-export function gunLine(
-  tank: { x: number; z: number; yaw: number },
-  aim: { yaw: number; pitch: number },
-) {
-  const yaw = tank.yaw + aim.yaw;
-  const cos = Math.cos(aim.pitch);
+/**
+ * The 75 mm's bore line as the host fires down it (web/tank-weapons.ts): from
+ * the cannon pivot along the gun's world pose, hull pitch included.
+ */
+export function gunLine(tank: HullPose, aim: TurretAim) {
+  const gun = cannonWorldPose(tank, aim);
+  const pivot = cannonPivot(tank);
+  const cos = Math.cos(gun.pitch);
   return {
-    x: tank.x + Math.sin(yaw) * GUN_TRUNNION.forward,
-    y: GUN_TRUNNION.height,
-    z: tank.z - Math.cos(yaw) * GUN_TRUNNION.forward,
-    dx: Math.sin(yaw) * cos,
-    dy: Math.sin(aim.pitch),
-    dz: -Math.cos(yaw) * cos,
+    ...pivot,
+    dx: Math.sin(gun.yaw) * cos,
+    dy: Math.sin(gun.pitch),
+    dz: -Math.cos(gun.yaw) * cos,
   };
 }
 
@@ -85,27 +103,39 @@ export function gunLine(
  * eases from the gun's elevation to level as he looks aside.
  */
 export function battleView(
-  tank: { x: number; z: number; yaw: number },
-  aim: { yaw: number; pitch: number; look?: number },
+  tank: HullPose,
+  aim: TurretAim & { look?: number },
   view: BattleView,
 ) {
   if (view === "driver") return driverView(tank);
-  const yaw = tank.yaw + aim.yaw;
+  // The loader's eye over the cupola pintle, where the host traces his rounds
+  // from (web/tank-machine-gun.ts), on whatever ground the tank stands.
   if (view === "machine-gun")
-    return { x: tank.x, y: 3.1, z: tank.z, yaw, pitch: aim.pitch };
+    return {
+      x: tank.x,
+      y: (tank.y ?? 0) + 3.1,
+      z: tank.z,
+      yaw: tank.yaw + aim.yaw,
+      pitch: aim.pitch,
+    };
+  // The hatch, turned with the turret into the hull's frame.
   const { right, back, height, zero } = COMMANDER_HATCH;
-  const x = tank.x - Math.sin(yaw) * back + Math.cos(yaw) * right;
-  const z = tank.z + Math.cos(yaw) * back + Math.sin(yaw) * right;
+  const sin = Math.sin(aim.yaw),
+    cos = Math.cos(aim.yaw);
+  const eye = hullPoint(
+    tank,
+    right * cos - back * sin,
+    height,
+    -right * sin - back * cos,
+  );
   // Lay the view on the bore line `zero` metres out.
   const line = gunLine(tank, aim);
-  const dx = line.x + line.dx * zero - x,
-    dy = line.y + line.dy * zero - height,
-    dz = line.z + line.dz * zero - z;
+  const dx = line.x + line.dx * zero - eye.x,
+    dy = line.y + line.dy * zero - eye.y,
+    dz = line.z + line.dz * zero - eye.z;
   const look = aim.look ?? 0;
   return {
-    x,
-    y: height,
-    z,
+    ...eye,
     yaw: Math.atan2(dx, -dz) + look,
     pitch: Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look)),
   };
