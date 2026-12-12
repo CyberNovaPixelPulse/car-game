@@ -393,7 +393,9 @@ function contactReadout(contact: EnemyContact, time: number, detail: boolean) {
 }
 
 function sightReadout(state: TankState, machineGun: boolean) {
-  const aim = machineGun ? state.weapon.mg : state.turret;
+  const aim = machineGun
+    ? { ...state.weapon.mg, turretYaw: state.turret.yaw }
+    : state.turret;
   return smokeSight(state.weapon.smoke, state.tank, aim, machineGun, state.time)
     .obscured
     ? "煙幕遮蔽視線"

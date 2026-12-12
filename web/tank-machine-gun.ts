@@ -16,6 +16,7 @@ export const BOW_AIM = { up: 256, down: 512, left: 1024, right: 2048 } as const;
 export const BOW_AIM_KEYS =
   BOW_AIM.up | BOW_AIM.down | BOW_AIM.left | BOW_AIM.right;
 export { MG_RULES } from "./tank-settings";
+/** Where the loader's eye is on the roof (loaderEye) and the gun's world bearing and elevation. */
 interface Pose {
   x: number;
   y?: number;
@@ -72,7 +73,8 @@ export function stepMachineGun(
     belt.rounds--;
     if (belt.rounds === 0) belt.reloadUntil = now + MG_RULES.reload;
     mg.flashUntil = now + FIRING_FEEDBACK.machineGun;
-    const y = (pose.y ?? 0) + 3.1;
+    // Traced from the loader's eye, which his sight is centred on.
+    const y = pose.y ?? 0;
     const from = [pose.x, y, pose.z];
     // Recoil on the pintle: each round leaves a little off the line, and a
     // long burst shakes the gun wider and walks it upward. Deterministic per

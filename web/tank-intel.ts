@@ -89,7 +89,9 @@ export function stepTeamIntel(
     if (view !== "driver" && aspect === undefined) return [];
     const pose = battleView(
       state.tank,
-      role === "loader" ? state.weapon.mg : state.turret,
+      role === "loader"
+        ? { ...state.weapon.mg, turretYaw: state.turret.yaw }
+        : state.turret,
       view,
     );
     return [

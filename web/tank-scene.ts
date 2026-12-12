@@ -31,6 +31,7 @@ import { FIRING_FEEDBACK } from "./tank-settings";
 import { battleProjection, battleView, gunLine } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
 import { DriverCockpit } from "./tank-driver-cockpit";
+import { CommanderFigure } from "./tank-commander";
 import { DRIVER_VIEW } from "./tank-driver-view";
 import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 
@@ -80,6 +81,8 @@ export class TankScene {
   private lensSize = new THREE.Vector2();
   /** Instruments, levers and pedals under the driver's slit. */
   private cockpit?: DriverCockpit;
+  /** The gunner in the commander's hatch, seen by the loader on the roof. */
+  private commander!: CommanderFigure;
   constructor(
     private canvas: HTMLCanvasElement,
     private view: "gunner" | "machine-gun" | "driver" = "gunner",
@@ -113,6 +116,7 @@ export class TankScene {
     this.tank = this.player.root;
     this.turret = this.player.turret;
     this.elevation = this.player.elevation;
+    this.commander = new CommanderFigure(this.turret, this.assets.manager);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -349,6 +353,8 @@ export class TankScene {
       headStamp(offset),
       aimState.yaw,
       aimState.pitch,
+      // The loader on the roof watches the gunner turn his head.
+      this.view === "machine-gun" ? state.turret.look : 0,
       state.weapon.targets.map((e) => e.phase).join(),
       state.weapon.projectiles.map((p) => [p.id, p.x, p.y, p.z].join()).join(),
       state.battle.projectiles.map((p) => [p.id, p.x, p.y, p.z].join()).join(),
@@ -368,7 +374,13 @@ export class TankScene {
     }
     this.lastVisual = visual;
     this.lastDraw = now;
-    this.tank.visible = this.view === "gunner";
+    // The gunner sees our own hull from his hatch, the loader from the roof;
+    // the loader's first-person .50 stands in for the one on the model, and
+    // he sees the gunner up in the commander's hatch.
+    const roof = this.view === "machine-gun";
+    this.tank.visible = this.view === "gunner" || roof;
+    this.player.roofGun.visible = !roof;
+    this.commander.pose(roof, state.turret.look, state.turret.pitch);
     this.player.animate(t.x, t.z, t.yaw);
     const fired =
       shotAge < CANNON_BLAST_SECONDS ? state.weapon.lastShotPose : undefined;
@@ -402,7 +414,9 @@ export class TankScene {
       );
     const view = battleView(
       t,
-      this.view === "machine-gun" ? state.weapon.mg : state.turret,
+      this.view === "machine-gun"
+        ? { ...state.weapon.mg, turretYaw: state.turret.yaw }
+        : state.turret,
       this.view,
     );
     this.camera.position.set(view.x, view.y, view.z);
@@ -552,6 +566,7 @@ export class TankScene {
     this.shells?.dispose();
     this.mgFlash?.dispose();
     this.cockpit?.dispose();
+    this.commander?.dispose();
     for (const flash of this.enemyFlashes.values()) flash.dispose();
     this.enemyFlashes.clear();
     this.observer?.disconnect();

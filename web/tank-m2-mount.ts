@@ -19,6 +19,9 @@ const MODEL_BACK = 0.1;
  * grips dip as the muzzle rises.
  */
 const PINTLE = new THREE.Vector3(0, -0.19, -0.56);
+// With the mount's rest (0.25, -0.28, -0.35) this puts the pintle 0.25 m
+// right, 0.47 m down and 0.91 m ahead of his eye: LOADER_ROOF.sight in
+// web/tank-world-pose.ts stands him there behind the pintle on the roof.
 /** Retracting slide travel, metres. */
 const SLIDE_TRAVEL = 0.15;
 /**

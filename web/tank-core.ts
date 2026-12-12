@@ -72,7 +72,7 @@ import {
   stepHullPitch,
   stepHullRoll,
 } from "./tank-suspension";
-import { cannonWorldPose } from "./tank-world-pose";
+import { cannonWorldPose, loaderEye } from "./tank-world-pose";
 
 export const DRIVE = { forward: 1, reverse: 2, left: 4, right: 8 } as const;
 /** Role-scoped held bits; cannon fire remains a separate discrete action. */
@@ -406,7 +406,13 @@ export class TankCore implements GameCore<TankState> {
     stepMachineGun(
       w,
       {
-        ...this.state.tank,
+        // The loader up on the roof behind the gun (LOADER_ROOF).
+        ...loaderEye(
+          this.state.tank,
+          this.state.turret.yaw,
+          w.mg.yaw,
+          w.mg.pitch,
+        ),
         yaw: this.state.tank.yaw + w.mg.yaw,
         pitch: w.mg.pitch,
       },

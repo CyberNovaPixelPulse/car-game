@@ -101,6 +101,7 @@ if (mode === "status") {
               "tools/tank-volume.test.ts",
               "tools/tank-explosion.test.ts",
               "tools/tank-battle-audio.test.ts",
+              "tools/tank-loader-roof.test.ts",
               "tools/tank-occupation.test.ts",
               "tools/tank-terrain.test.ts",
               "tools/hill192-recon.test.ts",

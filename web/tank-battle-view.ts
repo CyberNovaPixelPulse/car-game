@@ -1,8 +1,10 @@
 import { DRIVER_VIEW, driverView } from "./tank-driver-view";
 import {
+  COMMANDER_HATCH,
   cannonPivot,
   cannonWorldPose,
   hullPoint,
+  loaderEye,
   type HullPose,
   type TurretAim,
 } from "./tank-world-pose";
@@ -62,24 +64,7 @@ export function driverOpeningOnScreen(aspect: number) {
   };
 }
 
-/**
- * The gunner watches the fight the way the commander does, head and
- * shoulders out of the split hatch on the right rear of the turret roof
- * (tools/blender/sherman.py: hatch centre 0.32 m right of and 0.32 m behind
- * the ring centre on the 2.68 m roof). He stands on its inboard side, so the
- * gunner's periscope ahead of the hatch sits low and to the right; the .50
- * cocked up on the pintle behind him passes overhead, out of the view unless
- * he lays the gun high. The hatch turns with the turret and tilts with the
- * hull; the view is laid so it crosses the gun's bore line `zero` metres
- * out, and the sight is drawn where the bore line actually strikes.
- */
-export const COMMANDER_HATCH = {
-  right: 0.24,
-  back: 0.3,
-  /** Eye height over the hull's ground point: head out of the hatch. */
-  height: 3.08,
-  zero: 25,
-} as const;
+export { COMMANDER_HATCH };
 
 /**
  * The 75 mm's bore line as the host fires down it (web/tank-weapons.ts): from
@@ -104,18 +89,20 @@ export function gunLine(tank: HullPose, aim: TurretAim) {
  */
 export function battleView(
   tank: HullPose,
-  aim: TurretAim & { look?: number },
+  aim: TurretAim & {
+    look?: number;
+    /** The turret's yaw on the hull: where the roof gun's pintle has gone. */
+    turretYaw?: number;
+  },
   view: BattleView,
 ) {
   if (view === "driver") return driverView(tank);
-  // The loader's eye over the cupola pintle, where the host traces his rounds
-  // from (web/tank-machine-gun.ts), on whatever ground the tank stands.
+  // The loader up on the roof behind the .50, where the host traces his
+  // rounds from (web/tank-machine-gun.ts), on whatever ground the tank stands.
   if (view === "machine-gun") {
     const yaw = tank.yaw + aim.yaw;
     return {
-      x: tank.x,
-      y: (tank.y ?? 0) + 3.1,
-      z: tank.z,
+      ...loaderEye(tank, aim.turretYaw ?? 0, aim.yaw, aim.pitch),
       yaw,
       pitch: aim.pitch,
       roll: HEAD_TILT.machineGun * hullRollAlong(tank, yaw, aim.pitch),
