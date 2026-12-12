@@ -17,6 +17,8 @@ export interface PlayOptions {
   sample?: string;
   /** Recorded takes to prefer (`name` or `name-1`, `name-2`…); synthesis if none loaded. */
   prefer?: string;
+  /** Extra level for a preferred recording, to sit as loud as the synthesis it replaces. */
+  preferGain?: number;
   /** Route straight here instead of by kind and listener position. */
   destination?: AudioNode;
   /** Play only this stretch of the recording, seconds; it fades out at the end. */
@@ -110,15 +112,15 @@ export class BattleSounds {
       const hp = this.enemyHp.get(t.id);
       if (hp !== undefined && hp > 0 && t.hp <= 0) {
         const p = place(t.x, t.z);
-        // A recorded blast, pitched down for a whole tank going up, when the
-        // crew has one (public/audio/manifest.json "explosion"); else synthesis.
+        // The recorded roar of a tank going up (manifest "wreck-blast"),
+        // else the synthesis.
         play("cook-off", p.at, {
-          prefer: "explosion",
+          prefer: "wreck-blast",
+          preferGain: 1.7,
           world: true,
           gain: p.gain * 1.2,
           pan: p.pan,
           lowpass: p.lowpass,
-          detune: -300,
         });
       }
       this.enemyFlash.set(t.id, t.flashUntil);
@@ -141,8 +143,11 @@ export class BattleSounds {
           gain: p.gain * 1.2,
           pan: p.pan,
           lowpass: p.lowpass,
-          // A recorded shell burst replaces the synthesis once one is listed.
-          ...(impact.shell === "he" ? { prefer: "explosion" } : {}),
+          // A recorded shell burst (manifest "explosion", "explosion-1"…,
+          // one picked at random) replaces the synthesis when listed.
+          ...(impact.shell === "he"
+            ? { prefer: "explosion", preferGain: 2.5 }
+            : {}),
         },
       );
     }
@@ -210,10 +215,14 @@ export class BattleSounds {
         const pan = (Math.random() - 0.5) * 1.4;
         for (let i = 0; i < salvo; i++)
           play("artillery", now + i * (0.4 + Math.random() * 0.9), {
+            // The recorded shell bursts, dulled and deepened by the miles.
+            prefer: "explosion",
+            preferGain: 2.5,
             world: true,
             gain: 0.22 + Math.random() * 0.22,
             pan: pan + (Math.random() - 0.5) * 0.2,
             lowpass: 700,
+            detune: -150 - Math.random() * 250,
           });
         this.nextArtillery = now + 9 + Math.random() * 18;
       }

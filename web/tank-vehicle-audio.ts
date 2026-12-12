@@ -800,7 +800,8 @@ export class TankVehicleAudio {
     source.buffer = buffer;
     source.detune.value = options.detune ?? (Math.random() - 0.5) * 60;
     const level = context.createGain();
-    level.gain.value = options.gain ?? 1;
+    level.gain.value =
+      (options.gain ?? 1) * (preferred ? (options.preferGain ?? 1) : 1);
     const nodes: AudioNode[] = [source, level];
     let tail: AudioNode = source.connect(level);
     if (options.lowpass) {
