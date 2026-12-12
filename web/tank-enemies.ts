@@ -39,6 +39,9 @@ type EnemyShellEvent = { id: number; at: number } & (
   | { kind: "muzzle" | "cover"; x: number; z: number }
 );
 const MAX_SHELL_EVENTS = 24;
+/** Distance a standard round covers before it expires. */
+const ENEMY_RANGE_COVERED =
+  ENEMY_RULES.projectileSpeed * ENEMY_RULES.projectileLifetime - 1;
 const SHELL_EVENT_RETENTION = 0.8;
 
 export function validEnemyShellEvents(
@@ -100,6 +103,8 @@ export interface EnemyBattle {
     vz: number;
     damage: number;
     age: number;
+    /** Seconds it flies, when longer than the standard projectile lifetime. */
+    lifetime?: number;
   }[];
   shots: number;
   shellEvents: EnemyShellEvent[];
@@ -227,9 +232,19 @@ function stepDeployment(
 ) {
   const deployment = post.deployment!;
   if (deployment.mode === "guard") {
-    // A garrison that went out to fight drives back to its post.
-    if (Math.hypot(post.x - enemy.x, post.z - enemy.z) > 1.5) {
-      moveEnemy(enemy, post, cover, ENEMY_RULES.speed[enemy.kind] * dt, terrain);
+    // A leashed garrison that went out to fight drives back to its post; an
+    // unleashed one holds wherever the fight left it.
+    if (
+      deployment.leash !== undefined &&
+      Math.hypot(post.x - enemy.x, post.z - enemy.z) > 1.5
+    ) {
+      moveEnemy(
+        enemy,
+        post,
+        cover,
+        ENEMY_RULES.speed[enemy.kind] * dt,
+        terrain,
+      );
       enemy.phase = "patrolling";
     } else enemy.phase = "guarding";
     return;
@@ -447,10 +462,11 @@ export function stepEnemies(
     const post = deployments?.[e.id - FIRST_OCCUPATION_ENEMY_ID];
     const deployment = post?.deployment;
     const playerRange = Math.hypot(tank.x - e.x, tank.z - e.z);
+    const fireRange = post?.range ?? ENEMY_RULES.fireRange;
     const visible =
       !hiddenBySmoke &&
       !playerBlocked &&
-      (!deployment || playerRange < ENEMY_RULES.fireRange);
+      (!deployment || playerRange < fireRange);
     // Occupation garrisons hold their post and fight plainly; the evasive tactics
     // belong to the wave crews.
     const tactical = deployments === undefined;
@@ -469,8 +485,7 @@ export function stepEnemies(
     if (
       deployment &&
       e.phase !== "warning" &&
-      (distance >= ENEMY_RULES.fireRange ||
-        (hiddenBySmoke ? !remembered : playerBlocked))
+      (distance >= fireRange || (hiddenBySmoke ? !remembered : playerBlocked))
     ) {
       stepDeployment(e, post!, cover, dt, terrain);
       continue;
@@ -600,7 +615,7 @@ export function stepEnemies(
     if (
       !blocked &&
       (!hiddenBySmoke || remembered) &&
-      distance < ENEMY_RULES.fireRange &&
+      distance < fireRange &&
       Math.abs(delta) < ENEMY_RULES.alignment &&
       now >= e.readyAt &&
       e.phase !== "warning" &&
@@ -650,6 +665,10 @@ export function stepEnemies(
         // jams and traverse the turret, while ignoring incoming fire still loses.
         damage: ENEMY_RULES.damage[e.kind],
         age: 0,
+        // A long-range gun's round flies for as long as it takes to reach.
+        ...(fireRange > ENEMY_RANGE_COVERED
+          ? { lifetime: fireRange / ENEMY_RULES.projectileSpeed + 1 }
+          : {}),
       });
       recordShellEvent(b, {
         kind: "muzzle",
@@ -739,7 +758,7 @@ export function stepEnemies(
       }
       return false;
     }
-    return p.age < ENEMY_RULES.projectileLifetime;
+    return p.age < (p.lifetime ?? ENEMY_RULES.projectileLifetime);
   });
   b.failed = tank.hp <= 0;
 }

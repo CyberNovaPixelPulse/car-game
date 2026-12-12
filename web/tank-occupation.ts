@@ -30,6 +30,8 @@ export interface OccupationEnemy extends Position {
    * restarts from the secured checkpoint, the ones they destroyed stay down.
    */
   readonly beforeCheckpoint?: boolean;
+  /** Its own sighting and firing range, metres (default ENEMY_RULES.fireRange). */
+  readonly range?: number;
   readonly deployment?:
     | {
         readonly mode: "guard";
