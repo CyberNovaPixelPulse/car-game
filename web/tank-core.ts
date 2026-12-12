@@ -248,7 +248,9 @@ export class TankCore implements GameCore<TankState> {
   get objective() {
     const level = this.occupationLevel;
     const occupation = this.state.occupation;
-    return level && occupation ? currentObjective(occupation, level) : undefined;
+    return level && occupation
+      ? currentObjective(occupation, level)
+      : undefined;
   }
   /** A defeat after the checkpoint fell may resume from the checkpoint. */
   get canRestartFromCheckpoint() {
@@ -739,7 +741,9 @@ export class TankCore implements GameCore<TankState> {
           [p.id, p.x, p.y, p.z, p.vx, p.vz, p.damage, p.age].every(
             Number.isFinite,
           ) &&
-          (p.vy === undefined || Number.isFinite(p.vy)),
+          (p.vy === undefined || Number.isFinite(p.vy)) &&
+          (p.lifetime === undefined ||
+            (Number.isFinite(p.lifetime) && p.lifetime > 0)),
       ) ||
       !next.tank ||
       !validHullImpact(next.tank.impact, next.time) ||

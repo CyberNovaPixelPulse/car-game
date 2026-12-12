@@ -364,3 +364,136 @@ test("with no enemy in sight the occupation AI driver heads for the current obje
       twoStage.zone.radius,
   );
 });
+
+// Garrison rules on an open, flat field: only the cover each test places.
+const FLAT = {
+  minX: -200,
+  minZ: -200,
+  spacing: 400,
+  elevations: [
+    [0, 0],
+    [0, 0],
+  ],
+};
+const openField = (cover: OccupationLevel["battlefield"]["cover"] = []) => ({
+  limit: 150,
+  tankRadius: 3.4,
+  terrain: FLAT,
+  cover,
+});
+const enemyAt = (core: TankCore) => core.view().weapon.targets[0];
+
+test("a leashed guard chases only to its post radius and drives back when it loses us", () => {
+  const post = { x: 0, z: -30 };
+  const level = (leash?: number): OccupationLevel => ({
+    ...fixture,
+    battlefield: openField(),
+    zone: { x: 0, z: 100, radius: 5 },
+    enemies: [
+      {
+        kind: "panzer",
+        ...post,
+        readyAfter: 0,
+        deployment: {
+          mode: "guard",
+          ...(leash === undefined ? {} : { leash }),
+        },
+      },
+    ],
+  });
+
+  const free = startOccupation(level());
+  free.step(20);
+  const chaser = enemyAt(free);
+  assert.ok(Math.hypot(chaser.x - post.x, chaser.z - post.z) > 10);
+
+  const core = startOccupation(level(6));
+  core.step(20);
+  const guard = enemyAt(core);
+  const reach = Math.hypot(guard.x - post.x, guard.z - post.z);
+  assert.ok(reach > 5 && reach <= 6.01, `held ${reach} m out`);
+
+  // Back off out of its sight: it returns to its post.
+  core.input(0, DRIVE.reverse);
+  core.step(12);
+  core.input(0, 0);
+  assert.ok(
+    Math.hypot(core.view().tank.x - guard.x, core.view().tank.z - guard.z) > 34,
+  );
+  core.step(15);
+  assert.ok(Math.hypot(guard.x - post.x, guard.z - post.z) < 1.6);
+  assert.equal(guard.phase, "guarding");
+
+  // Without a leash a guard that lost us stays where the fight left it.
+  free.input(0, DRIVE.reverse);
+  free.step(40);
+  free.input(0, 0);
+  const left = { x: chaser.x, z: chaser.z };
+  free.step(15);
+  assert.deepEqual({ x: chaser.x, z: chaser.z }, left);
+  assert.ok(Math.hypot(chaser.x - post.x, chaser.z - post.z) > 10);
+});
+
+test("an enemy's own range lets it engage and hit past the default range", () => {
+  const level = (range?: number): OccupationLevel => ({
+    ...fixture,
+    battlefield: openField(),
+    zone: { x: 0, z: 100, radius: 5 },
+    enemies: [
+      {
+        kind: "tiger",
+        x: 0,
+        z: -125,
+        readyAfter: 0,
+        ...(range === undefined ? {} : { range }),
+        deployment: { mode: "guard", leash: 0.5 },
+      },
+    ],
+  });
+  const plain = startOccupation(level());
+  plain.step(30);
+  assert.equal(plain.view().battle.shots, 0);
+  assert.equal(plain.view().tank.hp, 100);
+
+  const sniper = startOccupation(level(130));
+  sniper.step(30);
+  assert.ok(sniper.view().battle.shots > 0);
+  assert.ok(sniper.view().tank.hp < 100, "the long shot reaches the tank");
+});
+
+test("hull down behind a low wall some enemy rounds strike the wall or fly over", () => {
+  const level = (
+    cover: OccupationLevel["battlefield"]["cover"],
+  ): OccupationLevel => ({
+    ...fixture,
+    battlefield: openField(cover),
+    zone: { x: 0, z: 100, radius: 5 },
+    enemies: [
+      {
+        kind: "panzer",
+        x: 0,
+        z: -30,
+        readyAfter: 0,
+        deployment: { mode: "guard", leash: 0.5 },
+      },
+    ],
+  });
+  const series = (cover: OccupationLevel["battlefield"]["cover"]) => {
+    const core = startOccupation(level(cover));
+    core.step(85);
+    const { shots } = core.view().battle;
+    const hits = (100 - core.view().tank.hp) / 6;
+    return { shots, hits };
+  };
+  const open = series([]);
+  assert.ok(open.shots >= 8);
+  assert.equal(open.hits, open.shots);
+
+  const wall = series([{ x: 0, z: -4.4, width: 7, depth: 1.2, height: 1.5 }]);
+  assert.ok(wall.shots >= 8);
+  assert.ok(wall.hits > 0, "the exposed turret is still hit");
+  assert.ok(
+    wall.hits < wall.shots,
+    "the wall and the turret's height spoil some rounds",
+  );
+});
