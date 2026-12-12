@@ -303,8 +303,9 @@ function practiceMenu(
   content.querySelector<HTMLButtonElement>("#practice-free")!.onclick = () =>
     practiceMenu(selected);
   for (const { level } of OCCUPATION_MAPS)
-    content.querySelector<HTMLButtonElement>(`#${mapButtonId(level.id)}`)!.onclick =
-      () => practiceMenu(selected, level.id);
+    content.querySelector<HTMLButtonElement>(
+      `#${mapButtonId(level.id)}`,
+    )!.onclick = () => practiceMenu(selected, level.id);
   content
     .querySelectorAll<HTMLButtonElement>("[data-practice-role]")
     .forEach(
@@ -444,6 +445,14 @@ function station(role: CrewRole) {
     onReturn: practice
       ? () => void enterPractice(role)
       : () => session.returnToLobby(),
+    checkpointRestart: practice?.occupation?.checkpoint && {
+      available: () => runtime.canRestartFromCheckpoint,
+      onRestart: () => {
+        // Same station and scene: the core resets the battle in place.
+        held = 0;
+        runtime.restartFromCheckpoint();
+      },
+    },
     practice,
   });
   const surface = activeStation.element;

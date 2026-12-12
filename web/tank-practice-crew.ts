@@ -130,9 +130,13 @@ export class PracticeCrew {
     };
     if (this.driverStopped) return stop("依指令停車");
     if (state.weapon.mode === "repair") return stop("停車配合維修");
+    // In an occupation the objective, not the enemy, is the reason to move.
+    const objective = this.core.objective;
     if (
       state.battle.failed ||
-      !state.weapon.targets.some((target) => target.hp > 0)
+      (objective
+        ? state.battle.won
+        : !state.weapon.targets.some((target) => target.hp > 0))
     )
       return stop("等待交戰・停車");
     const target = state.intel.contacts.find(
@@ -144,7 +148,7 @@ export class PracticeCrew {
       [-5, 8],
       [-24, 24],
     ][this.searchPoint];
-    const goal = target ?? { x: search[0], z: search[1] };
+    const goal = target ?? objective ?? { x: search[0], z: search[1] };
     const distance = Math.hypot(goal.x - tank.x, goal.z - tank.z);
     const braking = (tank.speed * tank.speed) / (2 * DRIVING.coast);
     if (
@@ -153,7 +157,14 @@ export class PracticeCrew {
       distance <= PRACTICE_RULES.driverStopDistance + braking
     )
       return stop("交戰停車");
-    if (!target && distance < PRACTICE_RULES.searchArrival)
+    if (
+      !this.escapeGoal &&
+      !target &&
+      objective &&
+      distance <= objective.radius * PRACTICE_RULES.objectiveHold + braking
+    )
+      return stop("抵達目標・停車占領");
+    if (!target && !objective && distance < PRACTICE_RULES.searchArrival)
       this.searchPoint = (this.searchPoint + 1) % 4;
     const size = this.core.battlefield.tankRadius * Math.SQRT2;
     let [x, z] = nextCoverWaypoint(
@@ -220,7 +231,9 @@ export class PracticeCrew {
       keys |= reverse ? DRIVE.reverse : DRIVE.forward;
     this.driverStatus = this.escapeGoal
       ? "正在脫困・退出掩體邊界"
-      : "前進中・接近交戰區";
+      : objective && !target
+        ? "前進中・開往目標"
+        : "前進中・接近交戰區";
     this.core.input(slot, keys);
   }
   private aim() {

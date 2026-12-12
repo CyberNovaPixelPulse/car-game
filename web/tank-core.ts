@@ -59,7 +59,9 @@ import {
 } from "./tank-intel";
 import {
   FIRST_OCCUPATION_ENEMY_ID,
+  currentObjective,
   stepOccupation,
+  type OccupationEnemy,
   type OccupationLevel,
   type OccupationState,
   type TankBattlefield,
@@ -192,32 +194,117 @@ export class TankCore implements GameCore<TankState> {
         levelId: level.id,
         progress: 0,
         phase: "approach",
+        ...(level.checkpoint ? { stage: "checkpoint" as const } : {}),
       };
-      this.state.weapon.targets = level.enemies.map((enemy, index) => {
-        const target = createEnemyTarget(
-          enemy.kind,
-          FIRST_OCCUPATION_ENEMY_ID + index,
-          enemy.x,
-          enemy.z,
-          enemy.readyAfter ?? ENEMY_RULES.spawnGrace,
-        );
-        if (enemy.yaw !== undefined) target.yaw = target.turretYaw = enemy.yaw;
-        if (enemy.deployment)
-          target.phase =
-            enemy.deployment.mode === "guard" ? "guarding" : "patrolling";
-        if (level.battlefield.terrain)
-          target.y = terrainHeightAt(
-            level.battlefield.terrain,
-            enemy.x,
-            enemy.z,
-          );
-        return target;
-      });
+      this.state.weapon.targets = level.enemies.flatMap((enemy, index) =>
+        enemy.deployment?.mode === "reserve"
+          ? []
+          : [this.deployEnemy(level, enemy, index)],
+      );
     } else if (this.practice) this.state.weapon.targets = [];
     this.controls.clear();
     this.aspects.clear();
     this.participants = options.participants;
     this.paused = false;
+  }
+  private deployEnemy(
+    level: OccupationLevel,
+    enemy: OccupationEnemy,
+    index: number,
+    readyAt = enemy.readyAfter ?? ENEMY_RULES.spawnGrace,
+  ) {
+    const target = createEnemyTarget(
+      enemy.kind,
+      FIRST_OCCUPATION_ENEMY_ID + index,
+      enemy.x,
+      enemy.z,
+      readyAt,
+    );
+    if (enemy.yaw !== undefined) target.yaw = target.turretYaw = enemy.yaw;
+    if (enemy.deployment)
+      target.phase =
+        enemy.deployment.mode === "guard" ? "guarding" : "patrolling";
+    if (level.battlefield.terrain)
+      target.y = terrainHeightAt(level.battlefield.terrain, enemy.x, enemy.z);
+    return target;
+  }
+  /** The checkpoint has fallen: the counterattack rolls in. */
+  private releaseReserves(level: OccupationLevel) {
+    level.enemies.forEach((enemy, index) => {
+      if (enemy.deployment?.mode !== "reserve") return;
+      const id = FIRST_OCCUPATION_ENEMY_ID + index;
+      if (this.state.weapon.targets.some((target) => target.id === id)) return;
+      this.state.weapon.targets.push(
+        this.deployEnemy(
+          level,
+          enemy,
+          index,
+          this.state.time + (enemy.readyAfter ?? ENEMY_RULES.spawnGrace),
+        ),
+      );
+    });
+  }
+  /** The zone the crew should head for now, if this is an occupation. */
+  get objective() {
+    const level = this.occupationLevel;
+    const occupation = this.state.occupation;
+    return level && occupation
+      ? currentObjective(occupation, level)
+      : undefined;
+  }
+  /** A defeat after the checkpoint fell may resume from the checkpoint. */
+  get canRestartFromCheckpoint() {
+    return (
+      !!this.occupationLevel?.checkpoint &&
+      this.state.occupation?.stage === "final" &&
+      this.state.battle.failed
+    );
+  }
+  /**
+   * Back on the secured checkpoint with a repaired, restocked tank. Garrisons
+   * the crew destroyed on the way there stay destroyed; everything beyond the
+   * checkpoint, including the counterattack, starts over.
+   */
+  restartFromCheckpoint(seed: number) {
+    const level = this.occupationLevel;
+    if (!level?.checkpoint || !this.canRestartFromCheckpoint) return false;
+    // Off the field after the checkpoint fell means destroyed before an
+    // earlier restart: reserves are always deployed by then.
+    const destroyed = new Set(
+      level.enemies.flatMap((enemy, index) => {
+        const id = FIRST_OCCUPATION_ENEMY_ID + index;
+        const target = this.state.weapon.targets.find((t) => t.id === id);
+        return enemy.beforeCheckpoint && (!target || target.hp <= 0)
+          ? [id]
+          : [];
+      }),
+    );
+    this.start({
+      participants: this.participants,
+      seed,
+      practice: true,
+      occupation: level,
+    });
+    const { x, z } = level.checkpoint;
+    const tank = this.state.tank;
+    tank.x = x;
+    tank.z = z;
+    tank.yaw = Math.atan2(level.zone.x - x, -(level.zone.z - z));
+    if (level.battlefield.terrain) {
+      tank.y = terrainHeightAt(level.battlefield.terrain, x, z);
+      tank.pitch = restingHullPitch(level.battlefield.terrain, tank);
+    }
+    this.state.weapon.targets = this.state.weapon.targets.filter(
+      (target) => !destroyed.has(target.id),
+    );
+    Object.assign(this.state.occupation!, {
+      stage: "final",
+      progress: 0,
+      phase: "approach",
+      checkpointAt: 0,
+    });
+    this.releaseReserves(level);
+    return true;
   }
   startPracticeRound() {
     if (
@@ -574,13 +661,17 @@ export class TankCore implements GameCore<TankState> {
       t.pitch = stepHullPitch(battlefield.terrain, t, previousSpeed, dt);
     const occupation = this.state.occupation;
     if (occupation && this.occupationLevel) {
-      stepOccupation(
+      const reached = stepOccupation(
         occupation,
         this.occupationLevel,
         t,
         this.state.weapon.targets,
         dt,
       );
+      if (reached === "checkpoint") {
+        occupation.checkpointAt = this.state.time;
+        this.releaseReserves(this.occupationLevel);
+      }
       if (occupation.phase === "secured") this.state.battle.won = true;
     }
     stepRepair(this.state, loading && !this.state.battle.won, dt);
@@ -622,7 +713,12 @@ export class TankCore implements GameCore<TankState> {
             "contested",
             "retreating",
             "secured",
-          ].includes(next.occupation.phase)
+          ].includes(next.occupation.phase) ||
+          (this.occupationLevel.checkpoint
+            ? !["checkpoint", "final"].includes(next.occupation.stage ?? "")
+            : next.occupation.stage !== undefined) ||
+          (next.occupation.checkpointAt !== undefined &&
+            !Number.isFinite(next.occupation.checkpointAt))
         : next.occupation !== undefined) ||
       !validTeamIntel(next.intel, next.time, next.weapon?.targets) ||
       !validRepair(next.repair, next.time) ||
@@ -646,7 +742,9 @@ export class TankCore implements GameCore<TankState> {
           [p.id, p.x, p.y, p.z, p.vx, p.vz, p.damage, p.age].every(
             Number.isFinite,
           ) &&
-          (p.vy === undefined || Number.isFinite(p.vy)),
+          (p.vy === undefined || Number.isFinite(p.vy)) &&
+          (p.lifetime === undefined ||
+            (Number.isFinite(p.lifetime) && p.lifetime > 0)),
       ) ||
       !next.tank ||
       !validHullImpact(next.tank.impact, next.time) ||

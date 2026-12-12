@@ -62,7 +62,9 @@ export class TankScene {
   /** A large occupation map: its sun and shadow map follow our tank. */
   private wideField?: {
     name: string;
-    art: ReturnType<typeof buildHill192>;
+    art: Omit<ReturnType<typeof buildHill192>, "setQuality"> & {
+      setQuality?(quality: SceneQuality): void;
+    };
     sun: readonly number[];
   };
   private sun!: THREE.DirectionalLight;
@@ -197,6 +199,7 @@ export class TankScene {
   setQuality(quality: SceneQuality) {
     if (this.quality === quality) return;
     this.quality = quality;
+    this.wideField?.art.setQuality?.(quality);
     this.resize(true);
   }
   private resize(force = false) {
@@ -229,11 +232,18 @@ export class TankScene {
       const light = hill ? HILL_192_LIGHT : BOCAGE_LIGHT;
       this.wideField = {
         name: hill ? "192 高地" : "樹籬村莊",
-        art: (hill ? buildHill192 : buildBocage)(
-          this.scene,
-          this.environment.signal,
-          this.assets.manager,
-        ),
+        art: hill
+          ? buildHill192(
+              this.scene,
+              this.environment.signal,
+              this.assets.manager,
+              this.quality,
+            )
+          : buildBocage(
+              this.scene,
+              this.environment.signal,
+              this.assets.manager,
+            ),
         sun: light.sun,
       };
       this.scene.fog = hill
@@ -388,7 +398,7 @@ export class TankScene {
         t.z + south * 68,
       );
       this.sun.target.position.set(t.x, height, t.z);
-      this.wideField.art.update(t.x, t.z);
+      this.wideField.art.update(t.x, t.z, state.occupation?.stage);
     }
     this.mount.position.copy(this.camera.position);
     this.mount.quaternion.copy(this.camera.quaternion);

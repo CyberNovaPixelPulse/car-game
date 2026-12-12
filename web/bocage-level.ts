@@ -212,9 +212,27 @@ export const BOCAGE_LEVEL: OccupationLevel = {
   decayPerSecond: 0.12,
   enemies: [
     // Tiger waits in the churchyard, covering the crossroads.
-    { kind: "tiger", x: 40, z: -86, yaw: Math.PI, deployment: { mode: "guard" } },
-    { kind: "panzer", x: -30, z: -92, yaw: Math.PI, deployment: { mode: "guard" } },
-    { kind: "panzer", x: -60, z: -40, yaw: Math.PI, deployment: { mode: "guard" } },
+    {
+      kind: "tiger",
+      x: 40,
+      z: -86,
+      yaw: Math.PI,
+      deployment: { mode: "guard" },
+    },
+    {
+      kind: "panzer",
+      x: -30,
+      z: -92,
+      yaw: Math.PI,
+      deployment: { mode: "guard" },
+    },
+    {
+      kind: "panzer",
+      x: -60,
+      z: -40,
+      yaw: Math.PI,
+      deployment: { mode: "guard" },
+    },
     {
       kind: "panzer",
       x: 110,
