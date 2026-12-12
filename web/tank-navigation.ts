@@ -1,7 +1,7 @@
 import { BATTLEFIELD, type TankState } from "./tank-core";
 import type { OccupationLevel } from "./tank-occupation";
 import { cannonWorldPose } from "./tank-world-pose";
-import { HILL_192_FIELDS, HILL_192_ROADS } from "./hill192-level";
+import { occupationMap, type OccupationMap } from "./occupation-maps";
 import { terrainHeightAt, type TerrainHeightGrid } from "./tank-terrain";
 import { TEAM_INTEL_SECONDS } from "./tank-settings";
 
@@ -21,8 +21,12 @@ export function mountBattleNavigation(
     <svg class="navigation-map" role="img" aria-label="北方固定朝上的戰場導航" viewBox="${-limit} ${-limit} ${limit * 2} ${limit * 2}">
       <g aria-label="地形示意">
         <rect class="navigation-ground" x="${-limit}" y="${-limit}" width="${limit * 2}" height="${limit * 2}"/>
-        ${terrain
-          ? hill192NavigationTerrain(terrain, limit)
+        ${terrain && occupation
+          ? occupationNavigationTerrain(
+              terrain,
+              limit,
+              occupationMap(occupation.id),
+            )
           : `<rect class="navigation-plough" x="-39.5" y="-42" width="25" height="36"/>
             <rect class="navigation-stubble" x="16" y="-13" width="24" height="42"/>
             <rect class="navigation-pasture" x="-39" y="14" width="26" height="20"/>
@@ -34,7 +38,7 @@ export function mountBattleNavigation(
             `<rect x="${cover.x - cover.width / 2}" y="${cover.z - cover.depth / 2}" width="${cover.width}" height="${cover.depth}"/>`,
         )
         .join("")}</g>
-      ${zone ? `<circle class="navigation-occupation" cx="${zone.x}" cy="${zone.z}" r="${zone.radius}"><title>192 高地占領區</title></circle>` : ""}
+      ${zone ? `<circle class="navigation-occupation" cx="${zone.x}" cy="${zone.z}" r="${zone.radius}"><title>${occupation ? occupationMap(occupation.id).place : ""}占領區</title></circle>` : ""}
       <g class="navigation-player" aria-label="己方位置" transform="translate(0 0)">
         <path class="navigation-hull" aria-label="己方車頭" d="M0 -3.8L2.7 3L0 1.7L-2.7 3Z" transform="rotate(0)${scale}"/>
         <path class="navigation-gun" aria-label="主炮方向" d="M0 0V-9" transform="rotate(0)${scale}"/>
@@ -95,7 +99,11 @@ export function mountBattleNavigation(
   };
 }
 
-function hill192NavigationTerrain(terrain: TerrainHeightGrid, limit: number) {
+function occupationNavigationTerrain(
+  terrain: TerrainHeightGrid,
+  limit: number,
+  map: OccupationMap,
+) {
   const step = terrain.spacing * 4;
   const tintBands = Array.from({ length: 5 }, () => "");
   for (let z = -limit; z < limit; z += step)
@@ -104,14 +112,14 @@ function hill192NavigationTerrain(terrain: TerrainHeightGrid, limit: number) {
       const band = Math.max(0, Math.min(4, Math.floor(height / 5)));
       tintBands[band] += `M${x} ${z}h${step}v${step}h-${step}z`;
     }
-  const fields = HILL_192_FIELDS.map(
+  const fields = map.fields.map(
     (field) =>
       `<rect class="navigation-${field.kind}" x="${field.x - field.width / 2}" y="${field.z - field.depth / 2}" width="${field.width}" height="${field.depth}"/>`,
   ).join("");
   const relief = tintBands.map(
     (d, index) => `<path d="${d}" fill="#e8ddb1" opacity="${index * 0.075}"/>`,
   ).join("");
-  const roads = HILL_192_ROADS.map(
+  const roads = map.roads.map(
     ({ points, width }) =>
       `<polyline class="navigation-hill-road" stroke-width="${width}" points="${points.map((point) => point.join(",")).join(" ")}"/>`,
   ).join("");

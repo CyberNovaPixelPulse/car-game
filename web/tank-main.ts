@@ -3,7 +3,9 @@ import { MG_FIRE, BOW_FIRE } from "./tank-machine-gun";
 import { Session, type Room } from "./network";
 import { CREW_ROLES, ROLE_LABELS, ROLE_TASKS, type CrewRole } from "./crew";
 import { GameRuntime } from "./game-runtime";
-import { DRIVE, AIM, HILL_192_LEVEL, type TankState } from "./tank-core";
+import { DRIVE, AIM, type TankState } from "./tank-core";
+import { OCCUPATION_MAPS, occupationMap } from "./occupation-maps";
+import type { OccupationLevelId } from "./tank-occupation";
 import { TankRoleViews } from "./tank-role-views";
 import {
   readMotionPreferences,
@@ -283,18 +285,26 @@ function lobby(room: Room) {
     message.textContent = "";
   };
 }
-function practiceMenu(selected: CrewRole = "driver", occupation = false) {
+function practiceMenu(
+  selected: CrewRole = "driver",
+  occupation?: OccupationLevelId,
+) {
+  const map = occupation && occupationMap(occupation);
+  // Hill 192 keeps its original button id for existing browser checks.
+  const mapButtonId = (id: OccupationLevelId) =>
+    id === "hill-192" ? "practice-occupation" : `practice-occupation-${id}`;
   session.leave();
   menu();
   content.innerHTML = `<div class="plate-panel practice-select"><h2>單人練習</h2><p>選擇你的職位，其餘兩席由 AI 配合。使用實體鍵盤。</p>
-    <fieldset><legend>選擇關卡</legend><button id="practice-free" type="button" aria-pressed="${!occupation}">自由練習</button><button id="practice-occupation" type="button" aria-pressed="${occupation}">192 高地占領戰</button></fieldset>
+    <fieldset><legend>選擇關卡</legend><button id="practice-free" type="button" aria-pressed="${!occupation}">自由練習</button>${OCCUPATION_MAPS.map(({ level, title }) => `<button id="${mapButtonId(level.id)}" type="button" aria-pressed="${level.id === occupation}">${title}</button>`).join("")}</fieldset>
     <fieldset><legend>選擇你的職位</legend>${CREW_ROLES.map((role) => `<button type="button" data-practice-role="${role}" aria-pressed="${role === selected}">擔任${ROLE_LABELS[role]}</button>`).join("")}</fieldset>
-    <p>${occupation ? "前往小地圖上標記的占領區，守住高地直到進度完成。" : "先自由熟悉操作，準備好再開始交戰。"}</p>
+    <p>${map ? map.briefing : "先自由熟悉操作，準備好再開始交戰。"}</p>
     <button id="practice-begin" type="button">${occupation ? "開始占領戰" : "開始練習"}</button><button id="practice-back" class="secondary" type="button">返回首頁</button></div>`;
   content.querySelector<HTMLButtonElement>("#practice-free")!.onclick = () =>
-    practiceMenu(selected, false);
-  content.querySelector<HTMLButtonElement>("#practice-occupation")!.onclick = () =>
-    practiceMenu(selected, true);
+    practiceMenu(selected);
+  for (const { level } of OCCUPATION_MAPS)
+    content.querySelector<HTMLButtonElement>(`#${mapButtonId(level.id)}`)!.onclick =
+      () => practiceMenu(selected, level.id);
   content
     .querySelectorAll<HTMLButtonElement>("[data-practice-role]")
     .forEach(
@@ -310,7 +320,7 @@ function practiceMenu(selected: CrewRole = "driver", occupation = false) {
 function enterPractice(
   role: CrewRole,
   preserve = false,
-  occupation = core.view().occupation !== undefined,
+  occupation = core.view().occupation?.levelId,
 ) {
   const previousRole = practiceRole;
   if (preserve) runtime.pausePractice(true);
@@ -322,13 +332,13 @@ function enterPractice(
     runtime.startPractice(
       crypto.getRandomValues(new Uint32Array(1))[0],
       role,
-      occupation ? HILL_192_LEVEL : undefined,
+      occupation && occupationMap(occupation).level,
     );
     runtime.pausePractice(true);
   }
   const context = { match: practiceMatch!, role };
   document.documentElement.dataset.surface = "manual";
-  content.innerHTML = `<div class="plate-panel"><h2>${occupation ? "192 高地占領戰" : "單人練習"}</h2><p role="status">正在準備${ROLE_LABELS[role]}工作畫面…</p><button id="practice-cancel">取消準備</button></div>`;
+  content.innerHTML = `<div class="plate-panel"><h2>${occupation ? occupationMap(occupation).title : "單人練習"}</h2><p role="status">正在準備${ROLE_LABELS[role]}工作畫面…</p><button id="practice-cancel">取消準備</button></div>`;
   content.querySelector<HTMLButtonElement>("#practice-cancel")!.onclick = () =>
     preserve && previousRole
       ? enterPractice(previousRole, true)
@@ -367,7 +377,10 @@ function practiceControls(
 ): PracticeControls {
   return {
     hints: practiceHints,
-    occupation: core.view().occupation ? HILL_192_LEVEL : undefined,
+    occupation: (() => {
+      const levelId = core.view().occupation?.levelId;
+      return levelId && occupationMap(levelId).level;
+    })(),
     driverStopped: crew.driverStopped,
     firing: crew.firing,
     shell: crew.shell,
