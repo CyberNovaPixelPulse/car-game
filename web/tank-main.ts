@@ -12,6 +12,7 @@ import {
 import type { SceneQuality } from "./tank-scene-quality";
 import { TankMechanicalAudio } from "./tank-mechanical-audio";
 import { TankVehicleAudio } from "./tank-vehicle-audio";
+import { audioOutput, loadVolume, saveVolume } from "./tank-volume";
 import {
   LOAD,
   MODE,
@@ -101,6 +102,7 @@ function prepareVote(room: Room, role: CrewRole) {
 let held = 0;
 let warningAudio: AudioContext | undefined;
 let soundEnabled = true;
+let volumePreferences = loadVolume();
 const mechanicalAudio = new TankMechanicalAudio();
 const vehicleAudio = new TankVehicleAudio();
 // The gunner hears his accepted shot as the same recording as the crew.
@@ -132,7 +134,7 @@ function warningTone(hit: boolean) {
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(0.16, start + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
-    oscillator.connect(gain).connect(audio.destination);
+    oscillator.connect(gain).connect(audioOutput(audio));
     oscillator.start(start);
     oscillator.stop(start + 0.18);
     oscillator.onended = () => {
@@ -420,9 +422,14 @@ function station(role: CrewRole) {
       saveMotionPreferences(value);
     },
     soundEnabled,
+    volume: volumePreferences,
     onQuality: setSceneQuality,
     onSound: (enabled) => {
       soundEnabled = enabled;
+    },
+    onVolume: (value) => {
+      volumePreferences = value;
+      saveVolume(value);
     },
     onLeave: practice
       ? menu

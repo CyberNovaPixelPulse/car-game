@@ -5,6 +5,7 @@ import {
 } from "./tank-ratchet";
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
+import { audioBus, audioOutput } from "./tank-volume";
 
 /** Loader-only synthesized work cues (jam, machine gun, mode, calibration). Snapshot edges are cues, never rule clocks. */
 export class TankMechanicalAudio {
@@ -50,7 +51,7 @@ export class TankMechanicalAudio {
       if (!this.voiceCannon?.()) {
         if (this.cannonBuffer?.sampleRate !== audio.sampleRate)
           this.cannonBuffer = cannonBlast(audio);
-        playBuffer(audio, this.cannonBuffer);
+        playBuffer(audio, this.cannonBuffer, audioBus(audio, "combat"));
       }
     }
     if (role !== "loader") return;
@@ -103,7 +104,7 @@ export class TankMechanicalAudio {
     ) {
       if (this.ratchetBuffer?.sampleRate !== audio.sampleRate)
         this.ratchetBuffer = ratchetClick(audio);
-      playBuffer(audio, this.ratchetBuffer);
+      playBuffer(audio, this.ratchetBuffer, audioBus(audio, "vehicle"));
     }
     this.lastTooth = tooth;
     this.calibrationId = calibration.id;
@@ -139,7 +140,7 @@ export class TankMechanicalAudio {
       gain.gain.setValueAtTime(0, start);
       gain.gain.linearRampToValueAtTime(0.1, start + 0.008);
       gain.gain.exponentialRampToValueAtTime(0.001, start + 0.09);
-      oscillator.connect(gain).connect(audio.destination);
+      oscillator.connect(gain).connect(audioOutput(audio));
       oscillator.start(start);
       oscillator.stop(start + 0.1);
       oscillator.onended = () => {
@@ -172,7 +173,9 @@ export class TankMechanicalAudio {
     const gain = audio.createGain();
     gain.gain.setValueAtTime(kind === "shot" ? 0.22 : 0.12, start);
     gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
-    noise.connect(filter).connect(gain).connect(audio.destination);
+    // The loader's work on the guns: part of the weapons' volume.
+    const out = audioBus(audio, "combat");
+    noise.connect(filter).connect(gain).connect(out);
     noise.start(start);
     noise.stop(start + duration);
     noise.onended = () => {
@@ -194,7 +197,7 @@ export class TankMechanicalAudio {
     const ringGain = audio.createGain();
     ringGain.gain.setValueAtTime(0.07, start);
     ringGain.gain.exponentialRampToValueAtTime(0.001, start + duration);
-    ring.connect(ringGain).connect(audio.destination);
+    ring.connect(ringGain).connect(out);
     ring.start(start);
     ring.stop(start + duration);
     ring.onended = () => {
@@ -251,10 +254,14 @@ function ratchetClick(audio: AudioContext) {
   return buffer;
 }
 
-function playBuffer(audio: AudioContext, buffer: AudioBuffer) {
+function playBuffer(
+  audio: AudioContext,
+  buffer: AudioBuffer,
+  destination: AudioNode,
+) {
   const sound = audio.createBufferSource();
   sound.buffer = buffer;
-  sound.connect(audio.destination);
+  sound.connect(destination);
   sound.onended = () => sound.disconnect();
   sound.start(audio.currentTime);
 }

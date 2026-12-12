@@ -19,6 +19,11 @@ import { MG_RULES, REPAIR_RULES, TANK_RULES } from "./tank-settings";
 import { smokeSight } from "./tank-smoke";
 import { JAM_RULES, SHELL_LABELS } from "./tank-weapons";
 import { cannonWorldPose } from "./tank-world-pose";
+import {
+  mountVolumeControls,
+  volumeControlsMarkup,
+} from "./tank-volume-controls";
+import type { VolumePreferences } from "./tank-volume";
 
 const calibrationResult = `<p class="repair-calibration-result hud-panel" data-testid="repair-calibration-result" hidden><span class="calibration-result-message" role="status"></span><span class="calibration-shared-needle" aria-hidden="true"></span></p>`;
 
@@ -73,6 +78,7 @@ function stationMarkup(
       ${motionControlsMarkup()}
       <button type="button" class="secondary" id="station-fullscreen" aria-pressed="false" aria-describedby="station-display-status">進入全螢幕</button>
       <button type="button" class="secondary" id="station-sound" aria-pressed="${soundEnabled}">音效：${soundEnabled ? "開" : "關"}</button>
+      ${volumeControlsMarkup()}
       <button class="secondary" id="station-leave">${practice ? "離開練習" : "離開房間"}</button>
     </div>
       ${role === "loader" ? calibrationResult : ""}
@@ -132,8 +138,10 @@ interface StationControls {
   motion: CameraPreferences;
   onMotion: (value: CameraPreferences) => void;
   soundEnabled: boolean;
+  volume: VolumePreferences;
   onQuality: (quality: SceneQuality) => void;
   onSound: (enabled: boolean) => void;
+  onVolume: (value: VolumePreferences) => void;
   onLeave: () => void;
   onReturn: () => void;
   practice?: PracticeControls;
@@ -185,6 +193,7 @@ export function mountStation(
   element.append(recovery);
   const disposeFullscreen = attachFullscreenControl(element);
   mountMotionControls(element, controls.motion, controls.onMotion);
+  mountVolumeControls(element, controls.volume, controls.onVolume);
   quality.value = controls.quality;
   quality.onchange = () => {
     const value = quality.value;
