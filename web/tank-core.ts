@@ -268,15 +268,16 @@ export class TankCore implements GameCore<TankState> {
   restartFromCheckpoint(seed: number) {
     const level = this.occupationLevel;
     if (!level?.checkpoint || !this.canRestartFromCheckpoint) return false;
+    // Off the field after the checkpoint fell means destroyed before an
+    // earlier restart: reserves are always deployed by then.
     const destroyed = new Set(
-      this.state.weapon.targets
-        .filter(
-          (target) =>
-            target.hp <= 0 &&
-            level.enemies[target.id - FIRST_OCCUPATION_ENEMY_ID]
-              ?.beforeCheckpoint,
-        )
-        .map((target) => target.id),
+      level.enemies.flatMap((enemy, index) => {
+        const id = FIRST_OCCUPATION_ENEMY_ID + index;
+        const target = this.state.weapon.targets.find((t) => t.id === id);
+        return enemy.beforeCheckpoint && (!target || target.hp <= 0)
+          ? [id]
+          : [];
+      }),
     );
     this.start({
       participants: this.participants,

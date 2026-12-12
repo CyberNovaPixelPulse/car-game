@@ -672,3 +672,196 @@ test("the briefing clears after eight seconds and maps without radio stay silent
   bocage.view().battle.won = true;
   assert.equal(occupationRadio(bocage.view()), undefined);
 });
+
+// Checkpoint restart: a guard on the way to the checkpoint, one we leave
+// standing, one guarding the final zone and a counterattack reserve.
+const restartLevel: OccupationLevel = {
+  ...twoStage,
+  spawn: { x: -28, z: 20, yaw: 0 },
+  enemies: [
+    {
+      kind: "panzer",
+      x: -30,
+      z: -6,
+      readyAfter: 100,
+      beforeCheckpoint: true,
+      deployment: { mode: "guard" },
+    },
+    {
+      kind: "panzer",
+      x: -38,
+      z: 2,
+      readyAfter: 100,
+      beforeCheckpoint: true,
+      deployment: { mode: "guard" },
+    },
+    {
+      kind: "panzer",
+      x: 25,
+      z: 38,
+      readyAfter: 100,
+      deployment: { mode: "guard" },
+    },
+    {
+      kind: "panzer",
+      x: 32,
+      z: 36,
+      readyAfter: 100,
+      deployment: {
+        mode: "reserve",
+        points: [
+          { x: 25, z: 30 },
+          { x: -28, z: 20 },
+        ],
+      },
+    },
+  ],
+};
+const ids = (core: TankCore) =>
+  core
+    .view()
+    .weapon.targets.map((target) => target.id)
+    .sort((a, b) => a - b);
+const destroyTank = (core: TankCore) => {
+  core.view().tank.hp = 0;
+  core.step(0.05);
+  assert.equal(core.view().battle.failed, true);
+};
+
+test("restart from the checkpoint is only offered once it fell and the tank is lost", () => {
+  const early = startOccupation(restartLevel);
+  assert.equal(early.canRestartFromCheckpoint, false);
+  destroyTank(early);
+  assert.equal(early.view().occupation!.stage, "checkpoint");
+  assert.equal(early.canRestartFromCheckpoint, false);
+  assert.equal(early.restartFromCheckpoint(7), false);
+
+  const core = startOccupation(restartLevel);
+  core.step(3.5);
+  assert.equal(core.view().occupation!.stage, "final");
+  assert.equal(core.canRestartFromCheckpoint, false, "still fighting");
+  assert.equal(core.restartFromCheckpoint(7), false);
+  destroyTank(core);
+  assert.equal(core.canRestartFromCheckpoint, true);
+
+  // Single-zone levels never offer it.
+  const single = startOccupation(fixture);
+  destroyTank(single);
+  assert.equal(single.canRestartFromCheckpoint, false);
+});
+
+test("restarting from the checkpoint keeps the approach cleared and resets the rest", () => {
+  const core = startOccupation(restartLevel);
+  const first = (index: number) => 1000 + index;
+  assert.deepEqual(ids(core), [first(0), first(1), first(2)]);
+  core.step(3.5);
+  assert.deepEqual(ids(core), [first(0), first(1), first(2), first(3)]);
+  const target = (id: number) =>
+    core.view().weapon.targets.find((t) => t.id === id)!;
+  // The approach guard and the summit guard go down; the reserve advances.
+  target(first(0)).hp = 0;
+  target(first(2)).hp = 0;
+  Object.assign(target(first(3)), { x: 0, z: 25 });
+  // Spent rounds and a hot machine gun from the fight.
+  Object.assign(core.view().weapon, { shotsFired: 9, selectedShell: "he" });
+  core.view().weapon.mg.heat = 0.8;
+  core.view().tank.x = 10;
+  destroyTank(core);
+
+  assert.equal(core.restartFromCheckpoint(2000), true);
+  const state = core.view();
+  const freshState = new TankCore((slot) => roles[slot]);
+  freshState.start({ ...start, seed: 2000, occupation: restartLevel });
+  assert.equal(state.battle.failed, false);
+  assert.equal(state.battle.won, false);
+  assert.equal(state.tank.hp, freshState.view().tank.hp);
+  assert.deepEqual(
+    { ...state.weapon, targets: [] },
+    { ...freshState.view().weapon, targets: [] },
+  );
+  assert.equal(state.tank.x, restartLevel.checkpoint!.x);
+  assert.equal(state.tank.z, restartLevel.checkpoint!.z);
+  assert.equal(state.tank.speed, 0);
+  const { zone, checkpoint } = restartLevel;
+  assert.ok(
+    Math.abs(
+      state.tank.yaw -
+        Math.atan2(zone.x - checkpoint!.x, -(zone.z - checkpoint!.z)),
+    ) < 1e-9,
+    "facing the final zone",
+  );
+  assert.equal(state.occupation!.stage, "final");
+  assert.equal(state.occupation!.progress, 0);
+  assert.equal(state.occupation!.phase, "approach");
+  assert.equal(state.occupation!.checkpointAt, state.time);
+  assert.deepEqual([core.objective?.x, core.objective?.z], [zone.x, zone.z]);
+  // The destroyed approach guard stays gone; everything else starts over.
+  assert.deepEqual(ids(core), [first(1), first(2), first(3)]);
+  for (const index of [1, 2, 3]) {
+    const enemy = restartLevel.enemies[index];
+    const reset = target(first(index));
+    assert.equal(reset.hp, freshState.view().weapon.targets[0].hp);
+    assert.deepEqual([reset.x, reset.z], [enemy.x, enemy.z]);
+  }
+  assert.ok(target(first(3)).readyAt > state.time, "reserve rolls out again");
+  assert.equal(core.canRestartFromCheckpoint, false);
+
+  // The final zone, not the checkpoint, is what counts after a restart.
+  core.step(1);
+  assert.equal(core.view().occupation!.stage, "final");
+
+  // A second defeat still remembers the guard destroyed before the first.
+  destroyTank(core);
+  assert.equal(core.restartFromCheckpoint(2001), true);
+  assert.deepEqual(ids(core), [first(1), first(2), first(3)]);
+});
+
+test("the runtime restarts from the checkpoint in place with the same crew role", () => {
+  let now = 0;
+  const runtime = new GameRuntime(new Session(), () => now);
+  const frame = (seconds: number) => {
+    for (let i = 0; i < seconds * 10; i++) {
+      now += 100;
+      runtime.frame(now);
+    }
+    return runtime.presentation.view();
+  };
+  runtime.startPractice(1000, "driver", restartLevel);
+  assert.equal(runtime.canRestartFromCheckpoint, false);
+  assert.equal(runtime.restartFromCheckpoint(), false);
+  assert.equal(frame(3.5).occupation!.stage, "final");
+  runtime.presentation.view().tank.hp = 0;
+  assert.equal(frame(0.1).battle.failed, true);
+  assert.equal(runtime.canRestartFromCheckpoint, true);
+
+  assert.equal(runtime.restartFromCheckpoint(), true);
+  assert.equal(runtime.mode, "practice");
+  assert.equal(runtime.paused, false);
+  const restarted = runtime.presentation.view();
+  assert.equal(restarted.battle.failed, false);
+  assert.equal(restarted.occupation!.stage, "final");
+  assert.equal(runtime.canRestartFromCheckpoint, false);
+  // Still the driver: held keys move the tank off the checkpoint.
+  runtime.setInput(DRIVE.forward);
+  const moved = frame(1);
+  assert.ok(
+    Math.hypot(
+      moved.tank.x - restartLevel.checkpoint!.x,
+      moved.tank.z - restartLevel.checkpoint!.z,
+    ) > 0.1,
+  );
+});
+
+test("Hill 192 marks exactly the garrisons nearer A than B as guarding the approach", () => {
+  const { checkpoint, zone } = HILL_192_LEVEL;
+  for (const enemy of HILL_192_LEVEL.enemies) {
+    if (enemy.deployment?.mode === "reserve") {
+      assert.ok(!enemy.beforeCheckpoint);
+      continue;
+    }
+    const nearerA =
+      Math.hypot(enemy.x - checkpoint!.x, enemy.z - checkpoint!.z) <
+      Math.hypot(enemy.x - zone.x, enemy.z - zone.z);
+    assert.equal(!!enemy.beforeCheckpoint, nearerA, `${enemy.x},${enemy.z}`);
+  }
+});

@@ -444,6 +444,14 @@ function station(role: CrewRole) {
     onReturn: practice
       ? () => void enterPractice(role)
       : () => session.returnToLobby(),
+    checkpointRestart: practice?.occupation?.checkpoint && {
+      available: () => runtime.canRestartFromCheckpoint,
+      onRestart: () => {
+        // Same station and scene: the core resets the battle in place.
+        held = 0;
+        runtime.restartFromCheckpoint();
+      },
+    },
     practice,
   });
   const surface = activeStation.element;

@@ -95,6 +95,7 @@ function stationMarkup(
     <div class="battle-outcome hud-panel" hidden>
       <h2 data-testid="battle-result" hidden>戰鬥失敗</h2>
       <button id="battle-return" hidden>${practice ? "重新開始練習" : "回到房間"}</button>
+      <button id="battle-checkpoint-restart" hidden>從 A 點重來</button>
     </div>
     <div class="battle-navigation"></div>
     ${
@@ -142,6 +143,8 @@ interface StationControls {
   onSound: (enabled: boolean) => void;
   onLeave: () => void;
   onReturn: () => void;
+  /** Occupation practice only: resume a lost battle from the taken checkpoint. */
+  checkpointRestart?: { available: () => boolean; onRestart: () => void };
   practice?: PracticeControls;
 }
 
@@ -167,6 +170,9 @@ export function mountStation(
   const leave = element.querySelector<HTMLButtonElement>("#station-leave")!;
   const returnButton =
     element.querySelector<HTMLButtonElement>("#battle-return")!;
+  const checkpointButton = element.querySelector<HTMLButtonElement>(
+    "#battle-checkpoint-restart",
+  )!;
   if (controls.practice?.occupation) {
     leave.textContent = "離開占領戰";
     returnButton.textContent = "重新開始占領戰";
@@ -209,6 +215,10 @@ export function mountStation(
   }
   leave.onclick = controls.onLeave;
   returnButton.onclick = controls.onReturn;
+  checkpointButton.onclick = (event) => {
+    controls.checkpointRestart?.onRestart();
+    if (event.detail > 0) checkpointButton.blur();
+  };
 
   return {
     role,
@@ -216,6 +226,9 @@ export function mountStation(
     present(state: TankState, practiceFrame?: PracticeFrame) {
       presentNavigation(state);
       presentHud(state, !!practice);
+      const checkpointRestart = !!controls.checkpointRestart?.available();
+      if (checkpointButton.hidden === checkpointRestart)
+        checkpointButton.hidden = !checkpointRestart;
       if (practice && practiceFrame) practice.present(state, practiceFrame);
     },
     presentPause(waiting?: BattlePause) {
