@@ -136,6 +136,8 @@ function intersection(a: number[], b: number[], c: Box, margin = 0) {
   );
 }
 const NAVIGATION_REACH = 24;
+/** The stretch of a long leg planned in detail; cover beyond it is ignored. */
+export const NAVIGATION_HORIZON = 40;
 /** Visibility graph around expanded cover corners: both crews can drive around solid cover. */
 export function nextCoverWaypoint(
   enemy: Pick<EnemyTarget, "x" | "z" | "width" | "depth">,
@@ -145,15 +147,23 @@ export function nextCoverWaypoint(
   const start = [enemy.x, enemy.z],
     goal = [tank.x, tank.z];
   const radius = Math.hypot(enemy.width, enemy.depth) / 2 + 0.2;
-  // Plan round the cover near this leg only: a large field holds hundreds of
-  // hedgerow boxes and the graph grows with the cube of their number.
+  // Plan round the cover near the first NAVIGATION_HORIZON metres of this leg
+  // only: a large field holds hundreds of hedgerow boxes and the graph grows
+  // with the cube of their number. The route still aims at the real goal, as
+  // if the ground beyond the horizon were open; it is replanned every step.
+  const leg = Math.hypot(goal[0] - start[0], goal[1] - start[1]);
+  const ahead = Math.min(1, NAVIGATION_HORIZON / (leg || 1));
+  const horizon = [
+    start[0] + (goal[0] - start[0]) * ahead,
+    start[1] + (goal[1] - start[1]) * ahead,
+  ];
   const reach = NAVIGATION_REACH + radius;
   const cover = allCover.filter(
     (c) =>
-      c.x + c.width / 2 > Math.min(start[0], goal[0]) - reach &&
-      c.x - c.width / 2 < Math.max(start[0], goal[0]) + reach &&
-      c.z + c.depth / 2 > Math.min(start[1], goal[1]) - reach &&
-      c.z - c.depth / 2 < Math.max(start[1], goal[1]) + reach,
+      c.x + c.width / 2 > Math.min(start[0], horizon[0]) - reach &&
+      c.x - c.width / 2 < Math.max(start[0], horizon[0]) + reach &&
+      c.z + c.depth / 2 > Math.min(start[1], horizon[1]) - reach &&
+      c.z - c.depth / 2 < Math.max(start[1], horizon[1]) + reach,
   );
   const clear = (a: number[], b: number[]) =>
     !cover.some(
@@ -313,6 +323,16 @@ const T = ENEMY_RULES.tactics;
  * a round strays up or down from it.
  */
 export const HULL_DOWN = { hull: 1.1, aim: 2.1, spread: 1.2 } as const;
+/**
+ * Deterministic per-shot scatter in -1..1 for a hull-down shot: a sine of the
+ * battle's shot count and the crew's id, so replays and every client agree.
+ * The multipliers are arbitrary incommensurate numbers; they only keep
+ * consecutive shots and neighbouring crews from landing on the same height.
+ */
+const SHOT_SCATTER_STEP = 78.233;
+const CREW_SCATTER_STEP = 3.7;
+const hullDownScatter = (shots: number, id: number) =>
+  Math.sin((shots + 1) * SHOT_SCATTER_STEP + id * CREW_SCATTER_STEP);
 const LIMIT = 38;
 const clampField = (v: number) => Math.max(-LIMIT, Math.min(LIMIT, v));
 const bearing = (
@@ -637,7 +657,7 @@ export function stepEnemies(
         const height = hullDown
           ? ground +
             HULL_DOWN.aim +
-            Math.sin((b.shots + 1) * 78.233 + e.id * 3.7) * HULL_DOWN.spread
+            hullDownScatter(b.shots, e.id) * HULL_DOWN.spread
           : aimHeight(goal);
         e.fireSlope = (height - eye[1]) / Math.max(1, distance);
       }

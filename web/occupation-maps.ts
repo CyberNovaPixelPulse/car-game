@@ -1,8 +1,4 @@
-import {
-  BOCAGE_FIELDS,
-  BOCAGE_LEVEL,
-  BOCAGE_ROADS,
-} from "./bocage-level";
+import { BOCAGE_FIELDS, BOCAGE_LEVEL, BOCAGE_ROADS } from "./bocage-level";
 import {
   HILL_192_FIELDS,
   HILL_192_LEVEL,
@@ -69,7 +65,7 @@ export const OCCUPATION_MAPS: readonly OccupationMap[] = [
       },
       counterattack: {
         speaker: "營部",
-        text: "鐵錘三號注意！偵察回報兩輛四號戰車從高地北側沿大路南下反撲。守住路口，繼續向高地推進。完畢。",
+        text: "鐵錘三號注意！偵察回報兩輛四號戰車從高地南側沿大路北上，朝 A 點反撲。守住路口，繼續向高地推進。完畢。",
       },
       victory: {
         speaker: "營部",
@@ -92,6 +88,11 @@ export const OCCUPATION_MAPS: readonly OccupationMap[] = [
 
 export function occupationMap(id: OccupationLevelId) {
   return OCCUPATION_MAPS.find((map) => map.level.id === id)!;
+}
+
+/** The short mark of an objective name: 「A 點」 from 「A 點・南側農莊路口」. */
+export function objectiveMark(name: string) {
+  return name.split("・")[0];
 }
 
 /** The zone the crew works on now, with the name the HUD shows for it. */

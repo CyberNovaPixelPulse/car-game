@@ -144,7 +144,6 @@ That scene uses the original terrain triangles, textured exact-cover boxes and
 visual scenery. The main approach stays open between the flanking bocage
 banks. The panorama remains fixed through the round.
 
-
 The game’s Unreal-derived Hill 192 trial uses `hill192/pasture-blend/`.
 Its 600 m terrain includes elevations from IGN RGE ALTI / Géoplateforme
 under Licence Ouverte 2.0. The ground scans use the CC0 Poly Haven
@@ -163,7 +162,7 @@ placement and includes simplified levels of detail. [Original model](https://vin
 `tools/blender/build_hill192_cover.py` (Blender 5.x, or a Python with the bpy
 5.3 wheel via `PYTHON=...`; about 15 s, `-- --render DIR` adds review stills).
 It downloads and checks the SHA-256 of its inputs, listed in
-`tools/blender/sources/manifest.tsv`, and ships about 6.7 MB with 1K WebP
+`tools/blender/sources/manifest.tsv`, and ships about 6.8 MB with 1K WebP
 textures (512 px for the plant and wood maps).
 
 - **Earth banks:** three 4 m segment variants and a tapering end with one shared
@@ -175,7 +174,7 @@ textures (512 px for the plant and wood maps).
   corners of diagonal box staircases, ferns, nettles, grass and roots on the
   bank faces.
 - **Drystone walls:** intact and broken coursed fieldstone with a cock-and-hen
-  coping, filling the 6 × 1.2 × 1.5 m collision box.
+  coping, filling the 7 × 1.2 × 1.5 m collision box.
 - **Ruins:** the gutted stone farm and barn at A and the summit farmhouse at B,
   roofless, with ragged wall-heads, charred lintels, fallen roof timbers and
   rubble. Their outer faces stand on the collision box; only low rubble strays

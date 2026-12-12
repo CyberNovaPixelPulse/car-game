@@ -8,6 +8,7 @@ import * as THREE from "three";
 import {
   BANK_END,
   BANK_SEGMENT,
+  HEDGE_SIZED_PROTOTYPES,
   HILL_192_HEDGE_CURVES,
   bankPieces,
   curveFrame,
@@ -17,6 +18,7 @@ import {
   type PrototypeSize,
 } from "./hill192-cover-layout";
 import { HILL_192_TERRAIN } from "./hill192-level";
+import type { SceneQuality } from "./tank-scene-quality";
 import { terrainHeightAt } from "./tank-terrain";
 import { VehicleModel } from "./tank-vehicle-model";
 
@@ -41,11 +43,58 @@ export const COVER_PROTOTYPES = [
   "DeadTrunk",
 ] as const;
 
-/** How far each cover prototype stays drawn, metres. */
-export function coverRange(name: string) {
-  if (/^(Fern|Nettle)/.test(name)) return 50;
-  if (name === "Roots" || name.startsWith("Rubble")) return 120;
+/** Cover draw distances per quality tier (multipliers). */
+interface CoverDetail {
+  /** Full-detail shrubs and undergrowth. */
+  near: number;
+  /** Light shrubs and trees. */
+  reach: number;
+  /** Merged earth-bank stretches. */
+  banks: number;
+}
+const COVER_DETAIL: Record<SceneQuality, CoverDetail> = {
+  low: { near: 0.5, reach: 0.6, banks: 0.6 },
+  medium: { near: 1, reach: 1, banks: 1 },
+  high: { near: 1.4, reach: 1.15, banks: 1.15 },
+};
+
+/** How far the merged hedge banks stay drawn, metres. */
+export function bankRange(quality: SceneQuality) {
+  return 300 * COVER_DETAIL[quality].banks;
+}
+
+/** How far each cover.glb prototype stays drawn, metres. */
+export function coverRange(name: string, quality: SceneQuality = "medium") {
+  // Undergrowth and rubble follow the tier; walls and ruins stay in view.
+  if (/^(Fern|Nettle)/.test(name)) return 50 * COVER_DETAIL[quality].near;
+  if (name === "Roots" || name.startsWith("Rubble"))
+    return 120 * COVER_DETAIL[quality].near;
   return 420;
+}
+
+/** Toe growth and grass along a hedge: low, short-ranged, no shadow. */
+export function lowHedgeGrowth(name: string) {
+  return /IvyToe|GrassShoulder|Laid|Regrowth/.test(name);
+}
+
+/**
+ * Distance bands of a hedge shrub or tree from the world prototypes: the
+ * detailed model close up, then its light `_far` version when it has one
+ * (`layered`). Toe growth and grass are low and stop sooner.
+ */
+export function hedgeBands(
+  name: string,
+  layered: boolean,
+  quality: SceneQuality,
+) {
+  const detail = COVER_DETAIL[quality];
+  const low = lowHedgeGrowth(name);
+  if (!layered) return [{ near: 0, far: (low ? 50 : 150) * detail.reach }];
+  const near = (low ? 30 : 42) * detail.near;
+  return [
+    { near: 0, far: near },
+    { near, far: (low ? 100 : 210) * detail.reach },
+  ];
 }
 
 const matrix = new THREE.Matrix4();
@@ -102,21 +151,10 @@ export function prototypeSizes(
   return sizes;
 }
 
-/** World prototypes the hedges use, so their sizes can be measured. */
-export const HEDGE_WORLD_PROTOTYPES = [
-  "SM_CommonHazel",
-  "SM_Eco_HazelOldStool",
-  "SM_Eco_HazelCoppice",
-  "SM_Eco_HazelLaid",
-  "SM_Eco_HazelRegrowth",
-  "SM_Eco_IvyToe",
-  "SM_Eco_RowanYoung",
-];
-
 export function hedgeWorldPlanting(library: THREE.Object3D) {
   return hedgePlanting(
     HILL_192_HEDGE_CURVES,
-    prototypeSizes(library, HEDGE_WORLD_PROTOTYPES),
+    prototypeSizes(library, HEDGE_SIZED_PROTOTYPES),
   );
 }
 
@@ -129,6 +167,13 @@ interface Accumulator {
   indices: number[];
 }
 
+/** One mesh of a bank prototype, with its transform in the prototype. */
+interface BankPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  matrix: THREE.Matrix4;
+}
+
 const ground = (x: number, z: number) =>
   terrainHeightAt(HILL_192_TERRAIN, x, z);
 
@@ -138,23 +183,12 @@ const ground = (x: number, z: number) =>
  */
 export function buildBanks(library: THREE.Object3D, chunk = 48) {
   library.updateMatrixWorld(true);
-  const parts = new Map<
-    string,
-    {
-      geometry: THREE.BufferGeometry;
-      material: THREE.Material;
-      matrix: THREE.Matrix4;
-    }[]
-  >();
+  const parts = new Map<string, BankPart[]>();
   for (const name of ["Bank_A", "Bank_B", "Bank_C", "Bank_End"]) {
     const node = library.getObjectByName(name);
     if (!node) throw new Error(`缺少 192 高地掩體 ${name}。`);
     const inverse = node.matrixWorld.clone().invert();
-    const meshes: {
-      geometry: THREE.BufferGeometry;
-      material: THREE.Material;
-      matrix: THREE.Matrix4;
-    }[] = [];
+    const meshes: BankPart[] = [];
     node.traverse((mesh) => {
       if (mesh instanceof THREE.Mesh)
         meshes.push({

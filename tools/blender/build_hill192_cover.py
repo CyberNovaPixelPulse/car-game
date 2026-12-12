@@ -4,9 +4,12 @@ Normandy bocage, summer 1944: earth hedge banks, drystone field walls, the
 gutted stone farm and barn at A, the hilltop farmhouse at B, rubble, charred
 timbers and the woodland props the runtime scatters along the hedges.
 
-Run with Blender 5.x or the bpy wheel:
+Run with `npm run art:cover` (tools/blender/build_cover.sh), which uses Blender
+when BLENDER points at an install, otherwise a Python with the bpy wheel
+(PYTHON, default python3):
 
-    /tmp/bpyenv/bin/python tools/blender/build_hill192_cover.py -- [--render DIR]
+    blender --background --factory-startup --python tools/blender/build_hill192_cover.py -- [--render DIR]
+    $PYTHON tools/blender/build_hill192_cover.py -- [--render DIR]
 
 Coordinates: Blender +X east, +Y north, +Z up (the glTF exporter turns them
 into three.js +X east, +Y up, +Z south). Every prototype sits at its origin:
@@ -15,7 +18,7 @@ into three.js +X east, +Y up, +Z south). Every prototype sits at its origin:
   toe, about 1.1 m high. Their ends share one profile so any order tiles;
   the runtime bends them along the hedge polylines and lays them on the
   ground. Bank_End is a 2 m tapering end from x 0 (full profile) to x 2.
-- Wall_Intact / Wall_Broken: drystone walls exactly filling the 6 x 1.2 x 1.5 m
+- Wall_Intact / Wall_Broken: drystone walls exactly filling the 7 x 1.2 x 1.5 m
   collision box (centred, base at z 0, running east-west), footing below 0.
 - Ruin_Farm (10 x 14 x 6), Ruin_Barn (8 x 12 x 5), Ruin_Farmhouse (12 x 9 x 5.5):
   roofless stone ruins whose outer faces stand on their collision box.
@@ -386,7 +389,7 @@ def bank_segment(lib, name, seed, end=False):
 
 # ------------------------------------------------------------ drystone walls
 
-def drystone_wall(lib, name, length=6.0, thickness=1.2, height=1.5, broken=False):
+def drystone_wall(lib, name, length=7.0, thickness=1.2, height=1.5, broken=False):
     """Coursed fieldstone with a battered face and a cock-and-hen coping."""
     b = Builder(["stone"])
     half = length / 2

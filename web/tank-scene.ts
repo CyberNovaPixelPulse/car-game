@@ -62,7 +62,9 @@ export class TankScene {
   /** A large occupation map: its sun and shadow map follow our tank. */
   private wideField?: {
     name: string;
-    art: ReturnType<typeof buildHill192>;
+    art: Omit<ReturnType<typeof buildHill192>, "setQuality"> & {
+      setQuality?(quality: SceneQuality): void;
+    };
     sun: readonly number[];
   };
   private sun!: THREE.DirectionalLight;
@@ -197,6 +199,7 @@ export class TankScene {
   setQuality(quality: SceneQuality) {
     if (this.quality === quality) return;
     this.quality = quality;
+    this.wideField?.art.setQuality?.(quality);
     this.resize(true);
   }
   private resize(force = false) {

@@ -1,6 +1,7 @@
 import { ROLE_LABELS, type CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
 import { ENEMY_LABELS } from "./tank-enemies";
+import { objectiveMark, occupationMap } from "./occupation-maps";
 import { attachFullscreenControl } from "./tank-fullscreen";
 import type { EnemyContact } from "./tank-intel";
 import { mountBattleNavigation } from "./tank-navigation";
@@ -95,7 +96,7 @@ function stationMarkup(
     <div class="battle-outcome hud-panel" hidden>
       <h2 data-testid="battle-result" hidden>戰鬥失敗</h2>
       <button id="battle-return" hidden>${practice ? "重新開始練習" : "回到房間"}</button>
-      <button id="battle-checkpoint-restart" hidden>從 A 點重來</button>
+      <button id="battle-checkpoint-restart" hidden>從檢查點重來</button>
     </div>
     <div class="battle-navigation"></div>
     ${
@@ -176,6 +177,10 @@ export function mountStation(
   if (controls.practice?.occupation) {
     leave.textContent = "離開占領戰";
     returnButton.textContent = "重新開始占領戰";
+    const checkpoint = occupationMap(controls.practice.occupation.id).objectives
+      ?.checkpoint;
+    if (checkpoint)
+      checkpointButton.textContent = `從 ${objectiveMark(checkpoint)}重來`;
   }
   const pause = readout(element, "battle-pause");
   const presentHud = bindBattleHud(element, role, returnButton);

@@ -22,21 +22,28 @@ export function mountBattleNavigation(
   const scale = symbolScale === 1 ? "" : ` scale(${symbolScale})`;
   // Only the objective the crew is working on is marked; its position follows
   // the occupation state, so a later objective stays hidden until it opens.
-  const zone = occupation?.checkpoint ?? occupation?.zone;
+  const zone =
+    occupation &&
+    occupationObjective({
+      levelId: occupation.id,
+      stage: occupation.checkpoint ? "checkpoint" : "final",
+    });
   navigation.innerHTML = `<div class="navigation-heading"><strong>戰場導航</strong><span><svg aria-hidden="true" viewBox="0 0 10 14"><path d="M5 13V2M1 6l4-4 4 4"/></svg>北</span></div>
     <svg class="navigation-map" role="img" aria-label="北方固定朝上的戰場導航" viewBox="${-limit} ${-limit} ${limit * 2} ${limit * 2}">
       <g aria-label="地形示意">
         <rect class="navigation-ground" x="${-limit}" y="${-limit}" width="${limit * 2}" height="${limit * 2}"/>
-        ${terrain && occupation
-          ? occupationNavigationTerrain(
-              terrain,
-              limit,
-              occupationMap(occupation.id),
-            )
-          : `<rect class="navigation-plough" x="-39.5" y="-42" width="25" height="36"/>
+        ${
+          terrain && occupation
+            ? occupationNavigationTerrain(
+                terrain,
+                limit,
+                occupationMap(occupation.id),
+              )
+            : `<rect class="navigation-plough" x="-39.5" y="-42" width="25" height="36"/>
             <rect class="navigation-stubble" x="16" y="-13" width="24" height="42"/>
             <rect class="navigation-pasture" x="-39" y="14" width="26" height="20"/>
-            <path class="navigation-lane" d="M0 46V2L5 -7L10 -15L10.5 -34L8 -46"/>`}
+            <path class="navigation-lane" d="M0 46V2L5 -7L10 -15L10.5 -34L8 -46"/>`
+        }
       </g>
       <g class="navigation-cover" aria-label="固定掩體">${cover
         .map(
@@ -44,7 +51,7 @@ export function mountBattleNavigation(
             `<rect x="${cover.x - cover.width / 2}" y="${cover.z - cover.depth / 2}" width="${cover.width}" height="${cover.depth}"/>`,
         )
         .join("")}</g>
-      ${zone ? `<circle class="navigation-occupation" cx="${zone.x}" cy="${zone.z}" r="${zone.radius}"><title>${occupation ? (occupationMap(occupation.id).objectives?.checkpoint ?? occupationMap(occupation.id).place) : ""}占領區</title></circle>` : ""}
+      ${zone ? `<circle class="navigation-occupation" cx="${zone.x}" cy="${zone.z}" r="${zone.radius}"><title>${zone.name}占領區</title></circle>` : ""}
       <g class="navigation-player" aria-label="己方位置" transform="translate(0 0)">
         <path class="navigation-hull" aria-label="己方車頭" d="M0 -3.8L2.7 3L0 1.7L-2.7 3Z" transform="rotate(0)${scale}"/>
         <path class="navigation-gun" aria-label="主炮方向" d="M0 0V-9" transform="rotate(0)${scale}"/>
@@ -79,7 +86,10 @@ export function mountBattleNavigation(
       "transform",
       `translate(${state.tank.x.toFixed(2)} ${state.tank.z.toFixed(2)})`,
     );
-    hull.setAttribute("transform", `rotate(${degrees(state.tank.yaw)})${scale}`);
+    hull.setAttribute(
+      "transform",
+      `rotate(${degrees(state.tank.yaw)})${scale}`,
+    );
     gun.setAttribute(
       "transform",
       `rotate(${degrees(cannonWorldPose(state.tank, state.turret).yaw)})${scale}`,
@@ -134,16 +144,23 @@ function occupationNavigationTerrain(
       const band = Math.max(0, Math.min(4, Math.floor(height / 5)));
       tintBands[band] += `M${x} ${z}h${step}v${step}h-${step}z`;
     }
-  const fields = map.fields.map(
-    (field) =>
-      `<rect class="navigation-${field.kind}" x="${field.x - field.width / 2}" y="${field.z - field.depth / 2}" width="${field.width}" height="${field.depth}"/>`,
-  ).join("");
-  const relief = tintBands.map(
-    (d, index) => `<path d="${d}" fill="#e8ddb1" opacity="${index * 0.075}"/>`,
-  ).join("");
-  const roads = map.roads.map(
-    ({ points, width }) =>
-      `<polyline class="navigation-hill-road" stroke-width="${width}" points="${points.map((point) => point.join(",")).join(" ")}"/>`,
-  ).join("");
+  const fields = map.fields
+    .map(
+      (field) =>
+        `<rect class="navigation-${field.kind}" x="${field.x - field.width / 2}" y="${field.z - field.depth / 2}" width="${field.width}" height="${field.depth}"/>`,
+    )
+    .join("");
+  const relief = tintBands
+    .map(
+      (d, index) =>
+        `<path d="${d}" fill="#e8ddb1" opacity="${index * 0.075}"/>`,
+    )
+    .join("");
+  const roads = map.roads
+    .map(
+      ({ points, width }) =>
+        `<polyline class="navigation-hill-road" stroke-width="${width}" points="${points.map((point) => point.join(",")).join(" ")}"/>`,
+    )
+    .join("");
   return fields + relief + roads;
 }

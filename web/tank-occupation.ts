@@ -83,13 +83,26 @@ export interface OccupationState {
   checkpointAt?: number;
 }
 
-/** The zone the crew is currently working on. */
+type Objective = NonNullable<OccupationLevel["checkpoint"]>;
+const FINAL_OBJECTIVES = new WeakMap<OccupationLevel, Objective>();
+
+/**
+ * The zone the crew is currently working on. Read every frame, so each stage
+ * hands back the same object.
+ */
 export function currentObjective(
   occupation: Pick<OccupationState, "stage">,
   level: OccupationLevel,
-) {
+): Objective {
   const checkpoint = occupation.stage === "checkpoint" && level.checkpoint;
-  return checkpoint || { ...level.zone, captureSeconds: level.captureSeconds };
+  if (checkpoint) return checkpoint;
+  let final = FINAL_OBJECTIVES.get(level);
+  if (!final)
+    FINAL_OBJECTIVES.set(
+      level,
+      (final = { ...level.zone, captureSeconds: level.captureSeconds }),
+    );
+  return final;
 }
 
 export function stepOccupation(

@@ -283,6 +283,16 @@ test("a two-objective level only counts the final zone once the checkpoint holds
   assert.equal(core.view().battle.won, false);
 });
 
+test("the objective the AI driver reads every frame is one stable object per stage", () => {
+  const core = startOccupation(twoStage);
+  const checkpoint = core.objective;
+  assert.equal(core.objective, checkpoint);
+  core.view().occupation!.stage = "final";
+  const final = core.objective;
+  assert.deepEqual(final, { ...twoStage.zone, captureSeconds: 3 });
+  assert.equal(core.objective, final);
+});
+
 test("Hill 192 is taken in two stages: A at the farm crossroads, then B on the summit", () => {
   assert.deepEqual(HILL_192_LEVEL.checkpoint, {
     x: -110,
@@ -872,11 +882,7 @@ test("Hill 192 marks exactly the garrisons on the approach to A as guarding it",
     }
     const onApproach = Math.hypot(enemy.x - spawn.x, enemy.z - spawn.z) < toA;
     if (onApproach) approach++;
-    assert.equal(
-      !!enemy.beforeCheckpoint,
-      onApproach,
-      `${enemy.x},${enemy.z}`,
-    );
+    assert.equal(!!enemy.beforeCheckpoint, onApproach, `${enemy.x},${enemy.z}`);
   }
   assert.ok(approach >= 2, "both routes to A are garrisoned");
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
@@ -17,7 +18,12 @@ import {
   masonryPlacements,
   wreckPlacements,
 } from "../web/hill192-cover-layout.ts";
-import { COVER_PROTOTYPES } from "../web/hill192-cover.ts";
+import {
+  COVER_PROTOTYPES,
+  bankRange,
+  coverRange,
+  hedgeBands,
+} from "../web/hill192-cover.ts";
 import { terrainHeightAt } from "../web/tank-terrain.ts";
 
 const folder = new URL("../public/art/hill192/", import.meta.url);
@@ -161,6 +167,19 @@ function bounds(model: ReturnType<typeof glbJson>["model"], name: string) {
   return { lo, hi };
 }
 
+test("the asset manifest records the shipped cover.glb SHA-256", () => {
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL("../public/art/asset-manifest.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  assert.equal(
+    manifest.generated_hill192_cover.shipped_sha256,
+    createHash("sha256").update(read("cover.glb")).digest("hex"),
+  );
+});
+
 test("cover.glb ships every placed prototype, sized to its collision box", () => {
   const { bytes, model } = glbJson("cover.glb");
   assert.ok(bytes < 8e6, `cover.glb is ${bytes} bytes`);
@@ -259,7 +278,6 @@ test("hedge banks and shrubs cover every hedge collision box to its full height"
     SM_CommonHazel: { top: 4.5, radius: 3.3 },
     SM_Eco_HazelOldStool: { top: 3.3, radius: 2.4 },
     SM_Eco_HazelCoppice: { top: 2.6, radius: 1.3 },
-    SM_Eco_RowanYoung: { top: 2.9, radius: 1.2 },
   };
   const planting = hedgePlanting(HILL_192_HEDGE_CURVES, sizes);
   const shrubs = Object.entries(sizes).flatMap(([name, size]) =>
@@ -289,4 +307,30 @@ test("hedge banks and shrubs cover every hedge collision box to its full height"
     assert.ok(box.height >= 3.5);
   }
   assert.ok(checked > 100);
+});
+
+test("each quality tier draws the cover to its own distances, low cutting the banks", () => {
+  const tiers = ["low", "medium", "high"] as const;
+  const banks = tiers.map(bankRange);
+  assert.ok(banks[0] < banks[1] && banks[1] <= banks[2], `banks ${banks}`);
+  for (const name of ["Fern_A", "Roots", "Wall_Intact"]) {
+    const far = tiers.map((tier) => coverRange(name, tier));
+    assert.ok(far[0] <= far[1] && far[1] <= far[2], `${name} ${far}`);
+  }
+  assert.ok(coverRange("Fern_A", "low") < coverRange("Fern_A", "medium"));
+  for (const name of ["SM_CommonHazel", "SM_Eco_IvyToe"])
+    for (const layered of [true, false]) {
+      const reach = tiers.map((tier) =>
+        Math.max(...hedgeBands(name, layered, tier).map((band) => band.far)),
+      );
+      assert.ok(
+        reach[0] < reach[1] && reach[1] < reach[2],
+        `${name} ${layered} ${reach}`,
+      );
+      // The bands meet: the light version takes over where the full one ends.
+      const bands = hedgeBands(name, layered, "medium");
+      assert.equal(bands[0].near, 0);
+      for (let i = 1; i < bands.length; i++)
+        assert.equal(bands[i].near, bands[i - 1].far);
+    }
 });

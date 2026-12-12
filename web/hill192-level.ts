@@ -283,7 +283,7 @@ export const HILL_192_HEDGES: readonly Polyline[] = [
 
 /** Low stone walls, waist high: hull down behind them, the turret shows. */
 export const HILL_192_WALL = {
-  length: 6,
+  length: 7,
   thickness: 1.2,
   height: 1.5,
 } as const;

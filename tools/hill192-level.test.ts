@@ -373,27 +373,49 @@ test("the east half is closed, and both routes to A and both routes to B are ope
   );
 });
 
-test("a navigator steps both legs of the main route without stalling", () => {
+/** Drive a hull along nextCoverWaypoint in 2 m steps; the steps it took. */
+function drive(from: Point, to: Point, limitSteps: number) {
   const size = tankRadius * Math.SQRT2;
+  const hull = { x: from.x, z: from.z, width: size, depth: size };
+  let i = 0;
+  for (; i < limitSteps && Math.hypot(to.x - hull.x, to.z - hull.z) > 1; i++) {
+    const [x, z] = nextCoverWaypoint(hull, to, cover);
+    const d = Math.hypot(x - hull.x, z - hull.z);
+    assert.ok(
+      d > 0.01,
+      `${from.x},${from.z}→${to.x},${to.z} stalled at ${hull.x.toFixed(1)},${hull.z.toFixed(1)}`,
+    );
+    const step = Math.min(d, 2);
+    hull.x += ((x - hull.x) / d) * step;
+    hull.z += ((z - hull.z) / d) * step;
+    assert.ok(!insideCover(hull.x, hull.z, tankRadius - 0.5));
+  }
+  return i;
+}
+
+test("a navigator steps both legs of the main route without stalling", () => {
   for (const [from, to] of [
     [level.spawn, A],
     [A, B],
-  ] as const) {
-    const hull = { x: from.x, z: from.z, width: size, depth: size };
-    let i = 0;
-    for (; i < 400 && Math.hypot(to.x - hull.x, to.z - hull.z) > 1; i++) {
-      const [x, z] = nextCoverWaypoint(hull, to, cover);
-      const d = Math.hypot(x - hull.x, z - hull.z);
-      assert.ok(
-        d > 0.01,
-        `stalled at ${hull.x.toFixed(1)},${hull.z.toFixed(1)}`,
-      );
-      const step = Math.min(d, 2);
-      hull.x += ((x - hull.x) / d) * step;
-      hull.z += ((z - hull.z) / d) * step;
-      assert.ok(!insideCover(hull.x, hull.z, tankRadius - 0.5));
-    }
-    assert.ok(i < 400, `reached ${to.x},${to.z}`);
+  ] as const)
+    assert.ok(drive(from, to, 400) < 400, `reached ${to.x},${to.z}`);
+});
+
+test("guards and reserves drive their long legs without stalling", () => {
+  const legs: [Point, Point][] = [[level.spawn, B]];
+  for (const enemy of level.enemies) {
+    legs.push([enemy, A]);
+    if (enemy.deployment?.mode === "reserve")
+      legs.push([enemy, enemy.deployment.points.at(-1)!]);
+  }
+  for (const [from, to] of legs) {
+    // Within 1.6 times the hull's straight-line steps: no wandering.
+    const budget =
+      Math.ceil((Math.hypot(to.x - from.x, to.z - from.z) / 2) * 1.6) + 20;
+    assert.ok(
+      drive(from, to, budget) < budget,
+      `${from.x},${from.z} reached ${to.x},${to.z}`,
+    );
   }
 });
 
@@ -426,7 +448,7 @@ test("the summit Tiger sees and reaches most of the central lane", () => {
   assert.ok(covered / total >= 0.7, `Tiger covers ${covered}/${total}`);
 });
 
-test("one navigator query over the full cover set stays quick", () => {
+test("one navigator query over the full cover set stays quick, even on long legs", () => {
   const size = tankRadius * Math.SQRT2;
   const legs: [Point, Point][] = [
     [level.spawn, A],
@@ -435,14 +457,18 @@ test("one navigator query over the full cover set stays quick", () => {
     [{ x: -232, z: -40 }, B],
     [{ x: -150, z: -150 }, A],
   ];
+  // Guards running home to the far end of the field and reserves driving
+  // down to A: the longest legs any crew plans every step.
+  for (const enemy of level.enemies)
+    legs.push([enemy, A], [enemy, level.spawn]);
   for (const [from, to] of legs) {
-    const hull = { ...from, width: size, depth: size };
+    const hull = { x: from.x, z: from.z, width: size, depth: size };
     nextCoverWaypoint(hull, to, cover);
     const started = performance.now();
     for (let i = 0; i < 3; i++) nextCoverWaypoint(hull, to, cover);
     const ms = (performance.now() - started) / 3;
     assert.ok(
-      ms < 60,
+      ms < 12,
       `${from.x},${from.z}→${to.x},${to.z} took ${ms.toFixed(1)} ms`,
     );
   }

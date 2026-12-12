@@ -28,3 +28,12 @@
 - 以 `12f6cbf` 執行 `npm test` 和 `npm run build`。62 項測試與型別檢查通過，收集 153 項瀏覽器案例。正式建置有套件體積提示。[GitHub verify](https://github.com/CyberNovaPixelPulse/car-game/actions/runs/45041690763)
 - 同一建置用內建瀏覽器驗證 192 高地沿主農路達到 100% 占領與勝利，重開回到 `(-110, -75)` 及 0%。駕駛的震動開關可關閉和恢復。暫停切成裝填手後，R 鬆開時保留 47.4%，再按可續裝至主炮就緒。
 - 三人三裝置、完整瀏覽器回歸、窄窗校準重疊與受擊混音峰值待驗。歷史證據見[乘員鏡頭](../tank-camera-validation.md)、[裝填手工作站](../tank-loader-validation.md)與 [Unreal 192 高地](../hill192-unreal.md)。
+
+## 192 高地兩段式占領戰（2026-12-12）
+
+- 範圍：[規格 #94](https://github.com/CyberNovaPixelPulse/car-game/issues/94)，工單 #95（A→B 兩段占領與目標介面）、#96（守位範圍、個別射程、矮牆車體掩蔽）、#97（A 失守後反撲與無線電字幕）、#98（從 A 點重來）、#99（樹籬走廊路線與守軍部署）、#100（Blender 寫實掩體）。
+- 工作分支：`claude/project-thread-omtqi3`，[PR #101](https://github.com/CyberNovaPixelPulse/car-game/pull/101)（Draft 直到完整驗收）。
+- 交付：`web/hill192-level.ts`、`web/occupation-maps.ts`、`web/tank-occupation.ts`、`web/tank-enemies.ts`、`web/tank-core.ts`、`web/hill192-cover*.ts`、`web/hill192-environment.ts`、`public/art/hill192/cover.glb`（`npm run art:cover`）與對應測試。
+- 本輪審查修正：反撲字幕方向、矮牆加長至 7 m（路線仍可通行並重建 cover.glb）、導航只細算前 40 m 的掩體、目標物件不再每格重建、畫質切換即時改變掩體距離、文件與詞彙表補齊。
+- 預算：審查修正一輪 30 分鐘檢查點。
+- 狀態：型別、`npm test` 與 build 通過；依 `AGENTS.md` 未執行 Playwright E2E，畫面、地圖動線與三人實機待內建瀏覽器或使用者試玩確認。

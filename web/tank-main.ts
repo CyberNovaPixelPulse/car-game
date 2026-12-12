@@ -303,8 +303,9 @@ function practiceMenu(
   content.querySelector<HTMLButtonElement>("#practice-free")!.onclick = () =>
     practiceMenu(selected);
   for (const { level } of OCCUPATION_MAPS)
-    content.querySelector<HTMLButtonElement>(`#${mapButtonId(level.id)}`)!.onclick =
-      () => practiceMenu(selected, level.id);
+    content.querySelector<HTMLButtonElement>(
+      `#${mapButtonId(level.id)}`,
+    )!.onclick = () => practiceMenu(selected, level.id);
   content
     .querySelectorAll<HTMLButtonElement>("[data-practice-role]")
     .forEach(

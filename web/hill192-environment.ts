@@ -4,11 +4,14 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import light from "./levels/hill192-light.json" with { type: "json" };
 import { masonryPlacements, type PlacementSet } from "./hill192-cover-layout";
 import {
+  bankRange,
   buildBanks,
   buildWrecks,
   COVER_PROTOTYPES,
   coverRange,
+  hedgeBands,
   hedgeWorldPlanting,
+  lowHedgeGrowth,
   worldPose,
 } from "./hill192-cover";
 import { HILL_192_LEVEL, HILL_192_TERRAIN } from "./hill192-level";
@@ -35,11 +38,16 @@ interface WorldLayout {
   meshes: Record<string, WorldPart>;
 }
 
+/** A draw-distance band that follows the quality tier. */
+type Band = (quality: SceneQuality) => { near: number; far: number };
+
 interface VisibleBatch {
   object: THREE.Mesh;
   near: number;
   far: number;
   shadow: boolean;
+  /** Cover batches recompute near/far from this when the tier changes. */
+  band?: Band;
 }
 
 interface Cell {
@@ -218,19 +226,6 @@ function rangeFor(name: string) {
 
 type Cells = Map<string, Cell>;
 
-/** Cover draw distances per quality tier (multipliers). */
-interface CoverDetail {
-  /** Full-detail shrubs and undergrowth. */
-  near: number;
-  /** Light shrubs and trees. */
-  reach: number;
-}
-const COVER_DETAIL: Record<SceneQuality, CoverDetail> = {
-  low: { near: 0.5, reach: 0.6 },
-  medium: { near: 1, reach: 1 },
-  high: { near: 1.4, reach: 1.15 },
-};
-
 function cellAt(cells: Cells, x: number, z: number) {
   const cx = Math.floor(x / CELL);
   const cz = Math.floor(z / CELL);
@@ -247,6 +242,7 @@ function cellAt(cells: Cells, x: number, z: number) {
 interface InstanceOptions {
   near: number;
   far: number;
+  band?: Band;
   material?: (mesh: THREE.Mesh) => THREE.Material | THREE.Material[];
   /** Kept in view at every distance (terrain relief, water). */
   always?: boolean;
@@ -280,7 +276,7 @@ function addInstances(
     if (!(mesh instanceof THREE.Mesh)) return;
     const material = options.material?.(mesh) ?? mesh.material;
     // Mesh transform relative to the library root the poses were authored in.
-    const local = inverse.copy(mesh.matrixWorld);
+    const meshToRoot = inverse.copy(mesh.matrixWorld);
     for (const [key, list] of cellPlacements) {
       const object = new THREE.InstancedMesh(
         mesh.geometry,
@@ -291,7 +287,7 @@ function addInstances(
       list.forEach((pose, index) =>
         object.setMatrixAt(
           index,
-          matrixFromUnreal(pose, transform).multiply(local),
+          matrixFromUnreal(pose, transform).multiply(meshToRoot),
         ),
       );
       object.computeBoundingSphere();
@@ -303,6 +299,7 @@ function addInstances(
         near: options.near,
         far: options.far,
         shadow: options.shadow,
+        band: options.band,
       });
     }
   });
@@ -394,28 +391,22 @@ function putHedgePlanting(
   group: THREE.Group,
   library: THREE.Group,
   planting: PlacementSet,
-  detail: CoverDetail,
+  quality: SceneQuality,
 ) {
   for (const [name, list] of Object.entries(planting)) {
     const node = library.getObjectByName(name);
     if (!node) throw new Error(`缺少 192 高地物件 ${name}。`);
     const far = library.getObjectByName(name + "_far");
-    const low = /IvyToe|GrassShoulder|Laid|Regrowth/.test(name);
-    const reach = (low ? 100 : 210) * detail.reach;
-    const near = (low ? 30 : 42) * detail.near;
     const poses = list.map(worldPose);
-    const bands = far
-      ? [
-          { node, near: 0, far: near },
-          { node: far, near, far: reach },
-        ]
-      : [{ node, near: 0, far: (low ? 50 : 150) * detail.reach }];
-    for (const band of bands)
-      addInstances(cells, group, name, band.node, poses, {
-        near: band.near,
-        far: band.far,
-        shadow: !low,
+    const nodes = far ? [node, far] : [node];
+    nodes.forEach((bandNode, index) => {
+      const band: Band = (tier) => hedgeBands(name, !!far, tier)[index];
+      addInstances(cells, group, name, bandNode, poses, {
+        ...band(quality),
+        band,
+        shadow: !lowHedgeGrowth(name),
       });
+    });
   }
 }
 
@@ -429,7 +420,7 @@ function putCover(
   group: THREE.Group,
   cover: THREE.Group,
   placements: PlacementSet,
-  detail: CoverDetail,
+  quality: SceneQuality,
 ) {
   cover.updateMatrixWorld(true);
   for (const name of COVER_PROTOTYPES)
@@ -441,18 +432,20 @@ function putCover(
     cellAt(cells, centre.x, centre.z).cell.batches.push({
       object: mesh,
       near: 0,
-      far: 300,
+      far: bankRange(quality),
       shadow: false,
+      band: (tier) => ({ near: 0, far: bankRange(tier) }),
     });
   }
   for (const [name, list] of Object.entries(placements)) {
     const node = cover.getObjectByName(name);
     if (!node) throw new Error(`缺少 192 高地掩體 ${name}。`);
-    const far = coverRange(name) * (coverRange(name) < 200 ? detail.near : 1);
+    const band: Band = (tier) => ({ near: 0, far: coverRange(name, tier) });
     addInstances(cells, group, name, node, list.map(worldPose), {
-      near: 0,
-      far,
-      shadow: far > 100,
+      ...band(quality),
+      band,
+      // Shadows by kind, not tier: walls and ruins cast them, undergrowth not.
+      shadow: coverRange(name) > 100,
     });
   }
 }
@@ -485,9 +478,9 @@ export function buildHill192(
   scene: THREE.Scene,
   signal: AbortSignal,
   manager: THREE.LoadingManager,
-  quality: SceneQuality = "medium",
+  initialQuality: SceneQuality = "medium",
 ) {
-  const detail = COVER_DETAIL[quality];
+  let quality = initialQuality;
   const group = new THREE.Group();
   group.name = "Hill192PastureBlend";
   const textures: THREE.Texture[] = [];
@@ -618,8 +611,8 @@ export function buildHill192(
           horizon,
           stonePhoto,
         );
-        putHedgePlanting(cellMap, group, library, hedgeSet, detail);
-        putCover(cellMap, group, cover, coverSet, detail);
+        putHedgePlanting(cellMap, group, library, hedgeSet, quality);
+        putCover(cellMap, group, cover, coverSet, quality);
         cells = [...cellMap.values()];
         wrecks = buildWrecks(manager);
         scene.add(wrecks.group);
@@ -641,6 +634,15 @@ export function buildHill192(
     ready,
     get sun() {
       return sun;
+    },
+    /** In-game quality change: cover draw distances follow the new tier. */
+    setQuality(next: SceneQuality) {
+      if (next === quality) return;
+      quality = next;
+      for (const cell of cells)
+        for (const batch of cell.batches)
+          if (batch.band) Object.assign(batch, batch.band(quality));
+      lastX = Infinity;
     },
     update(x: number, z: number, objective?: OccupationState["stage"]) {
       if (objective !== stage) {

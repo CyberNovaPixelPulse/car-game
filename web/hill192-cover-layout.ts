@@ -12,6 +12,7 @@ import {
   HILL_192_HEDGES,
   HILL_192_RUINS,
   HILL_192_TERRAIN,
+  HILL_192_WALL,
   HILL_192_WALLS,
   HILL_192_WRECKS,
   type Hill192RuinKind,
@@ -261,6 +262,8 @@ const TOE = [
   ["SM_Eco_HazelRegrowth", 0.35],
   ["SM_Eco_IvyToe", 0.3],
 ] as const;
+/** The hedge prototypes scaled to their measured height (see hedgePlanting). */
+export const HEDGE_SIZED_PROTOTYPES = [...SHRUBS, ...TOE].map(([name]) => name);
 const TREES = [
   ["SM_Eco_OakEdgeTurn", 0.24],
   ["SM_Eco_RowanOpen", 0.16],
@@ -283,6 +286,14 @@ function pick<T extends string>(
 
 export type PlacementSet = Record<string, Placement[]>;
 
+type Frame = ReturnType<typeof curveFrame>;
+
+/** The point `off` metres to the left of the curve at a frame. */
+const beside = (f: Frame, off: number) => ({
+  x: f.x - f.tz * off,
+  z: f.z + f.tx * off,
+});
+
 function add(set: PlacementSet, name: string, placement: Placement) {
   (set[name] ??= []).push(placement);
 }
@@ -299,6 +310,9 @@ export function hedgePlanting(
   const next = random(1944);
   const lean = () => (next() - 0.5) * 0.16;
   const size = (name: string) => sizes[name] ?? { top: 3, radius: 1.5 };
+  /** Scale that lifts a prototype from `base` to `top`, within limits. */
+  const standOver = (name: string, base: number, top: number, least: number) =>
+    Math.min(2.4, Math.max(least, (top - base) / size(name).top));
   for (const curve of curves) {
     // Bushes along the crest, each scaled to stand over the collision box.
     let row = 1;
@@ -309,20 +323,17 @@ export function hedgePlanting(
     ) {
       const f = curveFrame(curve, s);
       row = -row;
-      const off = row * (0.25 + next() * 0.55);
-      const x = f.x - f.tz * off,
-        z = f.z + f.tx * off;
+      const { x, z } = beside(f, row * (0.25 + next() * 0.55));
       const base = ground(x, z) + BANK_CREST * 0.72;
       const top =
         Math.max(hedgeTop(x, z), ground(x, z) + 3.5) + 0.25 + next() * 1.1;
       const name = pick(SHRUBS, next());
-      const scale = Math.min(2.4, Math.max(0.7, (top - base) / size(name).top));
       add(set, name, {
         x,
         y: base,
         z,
         yaw: next() * Math.PI * 2,
-        scale,
+        scale: standOver(name, base, top, 0.7),
         tiltX: lean(),
         tiltZ: lean(),
       });
@@ -342,19 +353,14 @@ export function hedgePlanting(
         y: base,
         z,
         yaw: next() * Math.PI * 2,
-        scale: Math.min(
-          2.4,
-          Math.max(0.8, (top - base) / size("SM_Eco_HazelOldStool").top),
-        ),
+        scale: standOver("SM_Eco_HazelOldStool", base, top, 0.8),
       });
     }
     // Laid hazel, regrowth and ivy along both toes of the bank.
     for (let s = 0.3; s < curve.length; s += 1.0 + next() * 1.0) {
       const f = curveFrame(curve, s);
       const side = next() < 0.5 ? -1 : 1;
-      const off = side * (BANK_HALF_WIDTH - 0.2 + next() * 0.5);
-      const x = f.x - f.tz * off,
-        z = f.z + f.tx * off;
+      const { x, z } = beside(f, side * (BANK_HALF_WIDTH - 0.2 + next() * 0.5));
       add(set, pick(TOE, next()), {
         x,
         y: ground(x, z) - 0.05,
@@ -368,8 +374,7 @@ export function hedgePlanting(
       const f = curveFrame(curve, s);
       const side = next() < 0.5 ? -1 : 1;
       const off = side * (0.7 + next() * 0.9);
-      const x = f.x - f.tz * off,
-        z = f.z + f.tx * off;
+      const { x, z } = beside(f, off);
       const across = Math.abs(off) / BANK_HALF_WIDTH;
       const rise = BANK_CREST * Math.max(0, 1 - across ** 2.4) ** 0.85;
       const u = next();
@@ -393,9 +398,7 @@ export function hedgePlanting(
     for (let s = 3 + next() * 8; s < curve.length - 2; s += 10 + next() * 14) {
       const f = curveFrame(curve, s);
       const side = next() < 0.5 ? -1 : 1;
-      const off = side * 1.05;
-      const x = f.x - f.tz * off,
-        z = f.z + f.tx * off;
+      const { x, z } = beside(f, side * 1.05);
       add(set, "Roots", {
         x,
         y: ground(x, z) + 0.15,
@@ -409,9 +412,7 @@ export function hedgePlanting(
     // Standard trees grown out of the hedge, many of them leaning.
     for (let s = 6 + next() * 14; s < curve.length - 3; s += 20 + next() * 22) {
       const f = curveFrame(curve, s);
-      const off = (next() - 0.5) * 0.8;
-      const x = f.x - f.tz * off,
-        z = f.z + f.tx * off;
+      const { x, z } = beside(f, (next() - 0.5) * 0.8);
       const name = pick(TREES, next());
       const placement: Placement = {
         x,
@@ -435,10 +436,7 @@ export function hedgePlanting(
         y: base,
         z,
         yaw: next() * Math.PI * 2,
-        scale: Math.min(
-          2.4,
-          Math.max(0.9, (top - base) / size("SM_CommonHazel").top),
-        ),
+        scale: standOver("SM_CommonHazel", base, top, 0.9),
       });
     }
   // Where a diagonal hedge's staircase of boxes reaches past the bank,
@@ -464,7 +462,7 @@ export function hedgePlanting(
           y: base - 0.1,
           z: z + (next() - 0.5) * 0.6,
           yaw: next() * Math.PI * 2,
-          scale: Math.min(2.4, Math.max(0.8, (top - base) / size(name).top)),
+          scale: standOver(name, base, top, 0.8),
           tiltX: lean(),
           tiltZ: lean(),
         });
@@ -507,7 +505,7 @@ export function masonryPlacements(): PlacementSet {
     });
     // Nettles and ferns at the wall foot, on the hedge side.
     for (let k = 0; k < 4; k++) {
-      const along = (next() - 0.5) * 5.4;
+      const along = (next() - 0.5) * (HILL_192_WALL.length - 0.6);
       const side = next() < 0.5 ? -1 : 1;
       const px = x + Math.cos(yaw) * along - Math.sin(yaw) * side * 0.85;
       const pz = z + Math.sin(yaw) * along + Math.cos(yaw) * side * 0.85;
@@ -540,8 +538,10 @@ export function masonryPlacements(): PlacementSet {
       else if ((t -= ruin.width) < ruin.depth) [px, pz] = [w, -d + t];
       else if ((t -= ruin.depth) < ruin.width) [px, pz] = [w - t, d];
       else [px, pz] = [-w, d - (t - ruin.width)];
-      px += ruin.x;
-      pz += ruin.z;
+      // Turned with the ruin, like the wall-foot plants.
+      const cos = Math.cos(ruin.yaw),
+        sin = Math.sin(ruin.yaw);
+      [px, pz] = [ruin.x + cos * px - sin * pz, ruin.z + sin * px + cos * pz];
       add(set, next() < 0.7 ? "Nettle" : "Fern_A", {
         x: px,
         y: ground(px, pz) - 0.05,
