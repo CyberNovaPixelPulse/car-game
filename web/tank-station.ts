@@ -4,7 +4,11 @@ import { ENEMY_LABELS } from "./tank-enemies";
 import { attachFullscreenControl } from "./tank-fullscreen";
 import type { EnemyContact } from "./tank-intel";
 import { mountBattleNavigation } from "./tank-navigation";
-import { occupationStatusText } from "./occupation-maps";
+import {
+  occupationRadio,
+  occupationStatusText,
+  RADIO_SECONDS,
+} from "./occupation-maps";
 import {
   mountPracticeControls,
   type PracticeControls,
@@ -81,6 +85,7 @@ function stationMarkup(
       ${role === "gunner" ? '<div class="battle-intel hud-panel"><p class="smoke-status" data-testid="smoke-status" role="status">視線清晰</p><p data-testid="target-status">目前沒有觀測到敵車</p><p data-testid="flight-status"></p></div>' : role === "loader" ? '<div class="battle-intel hud-panel" hidden><p class="smoke-status" data-testid="smoke-status" role="status">視線清晰</p><p data-testid="mg-target-status"></p></div>' : ""}
     </div>
     <div class="battle-alerts">
+      <p class="radio-subtitle hud-panel" data-testid="radio-subtitle" role="status" hidden><span class="radio-speaker"></span><span class="radio-text"></span></p>
       <div class="battle-pause hud-panel" data-testid="battle-pause" role="status" hidden></div>
       <p class="hud-panel" data-testid="damage-warning" role="status"></p>
       ${role === "loader" ? "" : calibrationResult}
@@ -237,6 +242,32 @@ function readout(root: ParentNode, id: string) {
   return root.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
 }
 
+/**
+ * Radio subtitles for every crew role. Battle time paces the briefing and the
+ * counterattack warning; the victory call (the clock stops) is timed here.
+ */
+function bindRadioSubtitle(root: HTMLElement, now = () => performance.now()) {
+  const panel = root.querySelector<HTMLElement>(".radio-subtitle")!;
+  const speaker = panel.querySelector<HTMLElement>(".radio-speaker")!;
+  const text = panel.querySelector<HTMLElement>(".radio-text")!;
+  let cue: string | undefined;
+  let since = 0;
+  return (state: TankState) => {
+    const line = occupationRadio(state);
+    if (line?.cue !== cue) {
+      cue = line?.cue;
+      since = now();
+      if (line) {
+        panel.dataset.cue = line.cue;
+        speaker.textContent = `${line.speaker}無線電`;
+        text.textContent = line.text;
+      }
+    }
+    panel.hidden =
+      !line || (line.cue === "victory" && now() - since > RADIO_SECONDS * 1000);
+  };
+}
+
 const degrees = (angle: number) => ((angle * 180) / Math.PI).toFixed(1);
 
 function bindBattleHud(
@@ -262,6 +293,7 @@ function bindBattleHud(
   const bowStatus = role === "driver" ? readout(root, "bow-status") : undefined;
   const bowShots =
     role === "driver" ? readout(root, "bow-shot-count") : undefined;
+  const presentRadio = bindRadioSubtitle(root);
   const presentRole =
     role === "loader"
       ? bindLoaderHud(root)
@@ -271,6 +303,7 @@ function bindBattleHud(
 
   return (state: TankState, practice: boolean) => {
     const { tank, turret, battle, occupation } = state;
+    presentRadio(state);
     if (occupation) {
       wave.dataset.occupationPhase = occupation.phase;
       wave.textContent = occupationStatusText(occupation, battle.failed);

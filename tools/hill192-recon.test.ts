@@ -11,11 +11,18 @@ import { FIRE, LOAD, SELECT_AP, WEAPON_TIMING } from "../web/tank-weapons";
 const level = HILL_192_LEVEL;
 const roles: CrewRole[] = ["driver", "gunner", "loader"];
 const start = { participants: [0, 1, 2], seed: 1000, practice: true };
+/** The level as garrisoned before A falls, without the counterattack. */
+const garrison = {
+  ...level,
+  enemies: level.enemies.filter(
+    (enemy) => enemy.deployment?.mode !== "reserve",
+  ),
+};
 
-function solo(role: CrewRole) {
+function solo(role: CrewRole, occupation = level) {
   let now = 0;
   const runtime = new GameRuntime(new Session(), () => now);
-  runtime.startPractice(1000, role, level);
+  runtime.startPractice(1000, role, occupation);
   return {
     runtime,
     step(seconds: number) {
@@ -154,7 +161,8 @@ test("solo players can capture without a charge, or pass the point and be defeat
 });
 
 test("the production southern approach lures a guard into a live capture and crew fire resumes it", () => {
-  const { runtime, step, secureCheckpoint } = solo("driver");
+  // The counterattack would reach the summit too; this is about the guard.
+  const { runtime, step, secureCheckpoint } = solo("driver", garrison);
   runtime.setViewAspect(16 / 9);
   secureCheckpoint();
 

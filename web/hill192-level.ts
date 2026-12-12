@@ -1,6 +1,6 @@
 import pasture from "./levels/hill192-pasture-height.json" with { type: "json" };
 import dem from "./levels/hill192-dem.json" with { type: "json" };
-import type { OccupationLevel } from "./tank-occupation";
+import type { OccupationEnemy, OccupationLevel } from "./tank-occupation";
 import { terrainHeightAt, type TerrainHeightGrid } from "./tank-terrain";
 
 type MapPoint = readonly [x: number, z: number];
@@ -183,6 +183,17 @@ export function hill192Cover(terrain: TerrainHeightGrid) {
   return roughCover.map((box) => ({ ...box, y: coverBase(terrain, box) }));
 }
 
+/** The counterattack's road from behind the summit down to A. */
+const HILL_192_RESERVE_ROUTE = [
+  { x: -108, z: 120 },
+  { x: -110, z: 60 },
+  { x: -110, z: 0 },
+  { x: -110, z: -60 },
+] as const satisfies readonly [
+  { x: number; z: number },
+  ...{ x: number; z: number }[],
+];
+
 export const HILL_192_LEVEL: OccupationLevel = {
   id: "hill-192",
   battlefield: {
@@ -216,5 +227,17 @@ export const HILL_192_LEVEL: OccupationLevel = {
         ],
       },
     },
+    // The counterattack: two panzers behind the summit that roll down the
+    // main road toward A once it falls.
+    ...[
+      { x: -104, z: 170 },
+      { x: -116, z: 176 },
+    ].map((start): OccupationEnemy => ({
+      kind: "panzer",
+      ...start,
+      yaw: 0, // facing down the road toward A (north is -z)
+      readyAfter: 4,
+      deployment: { mode: "reserve", points: HILL_192_RESERVE_ROUTE },
+    })),
   ],
 };
