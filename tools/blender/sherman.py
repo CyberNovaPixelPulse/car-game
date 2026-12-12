@@ -706,12 +706,21 @@ def turret(k, T):
         k.box(T, (0.012, 0.035, 0.02), (vx + math.cos(a) * 0.12, vy + math.sin(a) * 0.12, roof + 0.03), rot=(0, 0, a), mat="dark", bevel=0)
     k.cyl(T, 0.045, 0.17, (-0.46, 0.2, roof + 0.06), rot=(-0.75, 0.25, 0), mat="steel", segs=16)
     k.cyl(T, 0.065, 0.05, (-0.46, 0.14, roof + 0.0), mat="cast", segs=20)
-    # No. 19 set aerial bases on the chamfered top of the bustle
-    for sx, top in ((-1, 4.3), (1, 3.9)):
+    # No. 19 set aerial bases on the chamfered top of the bustle. The whips are
+    # bowed back and tied down to the stowage bin, as crews did to keep them off
+    # branches and wires: standing up they would cut through the loader's view
+    # over the .50 from the left rear of the roof.
+    for sx in (-1, 1):
         p, n = turret_wall(sx * math.radians(152), 2.57)
         k.cyl(T, 0.06, 0.12, tuple(p - n * 0.02), mat="steel", segs=16)
         k.cyl(T, 0.035, 0.08, tuple(p - n * 0.02 + Vector((0, 0, 0.09))), mat="dark", segs=12)
-        k.strut(T, tuple(p - n * 0.02 + Vector((0, 0, 0.12))), (p.x, p.y - 0.04, top), 0.006, mat="dark", segs=6)
+        b0 = p - n * 0.02 + Vector((0, 0, 0.12))
+        tie = Vector((sx * 0.4, -1.42, 2.375))  # the bin's top rear edge
+        c1, c2 = b0 + Vector((0, 0.0, 0.32)), tie + Vector((0, 0.12, 0.36))
+        whip = [b0 * (1 - t) ** 3 + c1 * 3 * (1 - t) ** 2 * t + c2 * 3 * (1 - t) * t * t + tie * t ** 3 for t in (i / 14 for i in range(15))]
+        for a, b in zip(whip, whip[1:]):
+            k.strut(T, tuple(a), tuple(b), 0.006, mat="dark", segs=6)
+        k.box(T, (0.05, 0.03, 0.025), tuple(tie + Vector((0, 0.005, -0.004))), mat="steel", bevel=0.004)
     # lifting eyes
     for sx in S:
         for deg in (70, 150):
