@@ -528,7 +528,15 @@ export class TankCore implements GameCore<TankState> {
       steering * DRIVING.turnRate,
       dt * DRIVING.turnAcceleration,
     );
-    t.yaw = (t.yaw + t.turnRate * dt + Math.PI * 2) % (Math.PI * 2);
+    const turned = t.turnRate * dt;
+    t.yaw = (t.yaw + turned + Math.PI * 2) % (Math.PI * 2);
+    // The turret holds its bearing over the ground while the hull turns under
+    // it, and so does the roof machine gun on it: neither crew loses his
+    // target to the driver's steering. Recoil, terrain and hits still move
+    // them with the hull.
+    turret.yaw = (turret.yaw - turned + Math.PI * 4) % (Math.PI * 2);
+    this.state.weapon.mg.yaw =
+      (this.state.weapon.mg.yaw - turned + Math.PI * 4) % (Math.PI * 2);
     const x = t.x + Math.sin(t.yaw) * t.speed * dt;
     const z = t.z - Math.cos(t.yaw) * t.speed * dt;
     const r = battlefield.tankRadius;

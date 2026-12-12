@@ -94,6 +94,17 @@ interface Spawn {
 /** What a shell burst on. */
 type BlastSurface = "ground" | "armour" | "cover" | "wreck";
 
+/**
+ * The middle of each hull's engine deck, where a hit tank burns: right, up
+ * and forward of its ground point, from the Blender builds (sherman.py's
+ * engine doors, build_tank.py's Panzer IV engine roof and Tiger rear deck).
+ */
+const ENGINE_DECK = {
+  sherman: [0, 1.9, -1.7],
+  panzer: [0, 1.78, -1.75],
+  tiger: [0, 1.94, -2.1],
+} as const;
+
 /** A steady breeze the smoke drifts on, metres per second. */
 const WIND = new THREE.Vector3(0.85, 0, -0.35);
 
@@ -442,9 +453,9 @@ export class BattleEffects {
   /** The hill, to lay an enemy hull on it as the scene draws it. */
   private terrain?: TerrainHeightGrid;
   /**
-   * Fires burning where shells struck a hull, kept in that hull's own frame
-   * (right, up, forward) so they ride with it as it drives. Key: enemy id,
-   * 0 for our tank.
+   * A hit tank's engine burning: one fire per hull on its engine deck, kept
+   * in the hull's own frame (right, up, forward) so it rides with it as it
+   * drives. Key: enemy id, 0 for our tank.
    */
   private hullFires: {
     key: number;
@@ -460,8 +471,6 @@ export class BattleEffects {
   }[] = [];
   /** Badly hurt enemies smoking from the engine deck: emission carry-over. */
   private damage = new Map<number, { smoke: number; flame: number }>();
-  private hullEuler = new THREE.Euler();
-  private hullTurn = new THREE.Quaternion();
   private density: number;
   private time = 0;
   private primed = false;
@@ -771,12 +780,12 @@ export class BattleEffects {
       if (hit.shell === "he") {
         const struck = this.struck(at, w.targets, ground, incoming);
         this.explosion(at, 1.5, struck.surface);
-        if (struck.target) this.ignite(state, struck.target.id, at, 1.3);
+        if (struck.target) this.ignite(state, struck.target.id, 1.3);
       } else if (hit.shell === "ap") {
         const struck = this.struck(at, w.targets, ground, incoming);
         this.strike(at, struck.surface, struck.normal, incoming, 1.4);
-        // A round through the armour sets the tank burning where it went in.
-        if (struck.target) this.ignite(state, struck.target.id, at, 1.2);
+        // A round through the armour sets the tank's engine burning.
+        if (struck.target) this.ignite(state, struck.target.id, 1.2);
       } else this.smokePop(at);
     }
     if (this.impacts.size > 64)
@@ -808,9 +817,8 @@ export class BattleEffects {
       ).addScaledVector(incoming, -Math.min(reach, 3) * 0.95);
       const normal = incoming.clone().negate().setY(0.15).normalize();
       this.strike(at, "armour", normal, incoming, 1.3);
-      // On our own hull it flares and dies down soon, so it never hides the
-      // view for long.
-      this.ignite(state, 0, at, 0.65, true);
+      // Our engine catches too, behind the turret; it flares and soon dies down.
+      this.ignite(state, 0, 0.8, true);
     }
     this.hitAt = state.battle.lastHitAt;
     // Enemy rounds that hit a wall or bank short of us.
@@ -1816,63 +1824,67 @@ export class BattleEffects {
       : { x: t.x, y: t.y, z: t.z, yaw: t.yaw };
   }
 
+  /** Where a hull's engine deck is: ours is a Sherman. */
+  private engineDeck(state: TankState, key: number) {
+    if (key === 0) return ENGINE_DECK.sherman;
+    const t = state.weapon.targets.find((t) => t.id === key);
+    return t ? ENGINE_DECK[t.kind] : undefined;
+  }
+
   /**
-   * Set a fire burning where a shell struck a hull. It is kept in the hull's
-   * frame and rides with it; a crew that drives on trails its smoke.
+   * A shell that struck a hull sets its engine burning. The fire sits on the
+   * engine deck in the hull's frame and rides with it; a crew that drives on
+   * trails its smoke. Another hit feeds the same fire rather than lighting a
+   * second one.
    */
-  private ignite(
-    state: TankState,
-    key: number,
-    at: THREE.Vector3,
-    size: number,
-    brief = false,
-  ) {
-    const pose = this.hullPose(state, key);
-    if (!pose) return;
-    // The hull's YXZ turn undone: world to right/up/forward.
-    this.hullEuler.set(pose.pitch ?? 0, -pose.yaw, pose.roll ?? 0, "YXZ");
-    const local = at
-      .clone()
-      .sub(new THREE.Vector3(pose.x, pose.y ?? 0, pose.z))
-      .applyQuaternion(this.hullTurn.setFromEuler(this.hullEuler).invert());
-    const burning = this.hullFires.filter((f) => f.key === key);
-    if (burning.length >= 3)
-      this.hullFires.splice(this.hullFires.indexOf(burning[0]), 1);
+  private ignite(state: TankState, key: number, size: number, brief = false) {
+    const deck = this.engineDeck(state, key);
+    if (!deck || !this.hullPose(state, key)) return;
+    const flames = this.time + (brief ? random(1.2, 1.8) : random(3, 5));
+    const until = this.time + (brief ? 3.5 : random(8, 11));
+    const burning = this.hullFires.find((f) => f.key === key);
+    if (burning) {
+      burning.size = Math.min(1.7, Math.max(burning.size, size) * 1.12);
+      burning.flames = Math.max(burning.flames, flames);
+      burning.until = Math.max(burning.until, until);
+      return;
+    }
+    const [right, up, forward] = deck;
     this.hullFires.push({
       key,
-      right: local.x,
-      up: local.y,
-      forward: -local.z,
+      right,
+      up,
+      forward,
       size,
-      flames: this.time + (brief ? random(1.2, 1.8) : random(3, 5)),
-      until: this.time + (brief ? 3.5 : random(8, 11)),
+      flames,
+      until,
       flame: 0,
       smoke: 0,
     });
   }
 
-  /** Fires on hulls: flames licking out of the hole, then black smoke. */
+  /** Engine fires: flames licking up across the deck, then black smoke. */
   private tendHullFires(state: TankState, dt: number) {
     this.hullFires = this.hullFires.filter((f) => {
       const pose = this.hullPose(state, f.key);
       if (!pose || this.time >= f.until) return false;
-      const p = hullPoint(pose, f.right, f.up, f.forward);
-      const at = new THREE.Vector3(p.x, p.y, p.z);
+      // Each flame and puff rises from somewhere across the engine doors.
+      const across = () => {
+        const p = hullPoint(
+          pose,
+          f.right + random(-0.45, 0.45),
+          f.up,
+          f.forward + random(-0.35, 0.35),
+        );
+        return new THREE.Vector3(p.x, p.y, p.z);
+      };
       const burning = this.time < f.flames;
       f.flame += dt * (burning ? 16 : 0) * this.density;
       while (f.flame > 1) {
         f.flame -= 1;
         this.glow.spawn({
           sprite: "fire",
-          position: at
-            .clone()
-            .add(
-              new THREE.Vector3(
-                random(-0.25, 0.25),
-                0,
-                random(-0.25, 0.25),
-              ).multiplyScalar(f.size),
-            ),
+          position: across(),
           velocity: new THREE.Vector3(
             random(-0.3, 0.3),
             random(1.4, 2.6),
@@ -1889,8 +1901,9 @@ export class BattleEffects {
       while (f.smoke > 1) {
         f.smoke -= 1;
         const tone = burning ? random(0.08, 0.15) : random(0.22, 0.32);
+        const at = across();
         this.smoke.spawn({
-          position: at.clone().setY(at.y + 0.4 * f.size),
+          position: at.setY(at.y + 0.4 * f.size),
           velocity: new THREE.Vector3(
             random(-0.25, 0.25),
             random(1.2, 2.2),
@@ -1924,12 +1937,13 @@ export class BattleEffects {
       if (!pose) continue;
       let carry = this.damage.get(t.id);
       if (!carry) this.damage.set(t.id, (carry = { smoke: 0, flame: 0 }));
+      const [right, up, forward] = ENGINE_DECK[t.kind];
       const deck = () => {
         const p = hullPoint(
           pose,
-          random(-0.25, 0.25) * t.width,
-          t.height * 0.8,
-          -t.depth * 0.33,
+          right + random(-0.45, 0.45),
+          up,
+          forward + random(-0.35, 0.35),
         );
         return new THREE.Vector3(p.x, p.y, p.z);
       };

@@ -21,6 +21,9 @@ THREE.TextureLoader.prototype.load = function () {
 const { BattleEffects } = await import("../web/tank-battle-effects.ts");
 const { HILL_192_LEVEL } = await import("../web/tank-core.ts");
 const { terrainHeightAt } = await import("../web/tank-terrain.ts");
+const { restingHullPitch, restingHullRoll } =
+  await import("../web/tank-suspension.ts");
+const { hullPoint } = await import("../web/tank-world-pose.ts");
 
 const terrain = HILL_192_LEVEL.battlefield.terrain!;
 
@@ -151,7 +154,7 @@ function enemyAt(x: number, z: number, hp = 200) {
   };
 }
 
-test("an armour-piercing round that does not kill sets the tank burning, and the fire rides with it", () => {
+test("an armour-piercing round that does not kill sets the engine burning, and the fire rides with the tank", () => {
   const fx = new BattleEffects(new THREE.Scene(), "medium");
   const anchors = { enemyMuzzle: () => undefined, view: "gunner" as const };
   const x = HILL_192_LEVEL.spawn.x + 20,
@@ -194,16 +197,28 @@ test("an armour-piercing round that does not kill sets the tank burning, and the
     }
   };
   step(2);
-  const hole = new THREE.Vector3(
-    enemy.x + Math.cos(enemy.yaw) * 1.7,
-    enemy.y + 1.5,
-    enemy.z + Math.sin(enemy.yaw) * 1.7,
-  );
+  // The fire is on its engine deck, behind the turret, wherever it was hit.
+  const pose = {
+    x: enemy.x,
+    y: enemy.y,
+    z: enemy.z,
+    yaw: enemy.yaw,
+    pitch: restingHullPitch(terrain, enemy),
+    roll: restingHullRoll(terrain, enemy),
+  };
+  const deck = hullPoint(pose, 0, 1.78, -1.75);
+  const engine = new THREE.Vector3(deck.x, deck.y, deck.z);
   const flames = sprites(fx, "glow");
   let riding = 0;
   for (let i = 0; i < flames.n; i++)
-    if (flames.at(i).distanceTo(hole) < 2) riding++;
-  assert.ok(riding >= 3, "the fire follows the tank");
+    if (flames.at(i).distanceTo(engine) < 2) riding++;
+  assert.ok(riding >= 3, "the engine burns and the fire follows the tank");
+  // A second hit feeds the same fire.
+  state.weapon.impacts = [
+    { shell: "ap", id: 2, x: at.x, y: enemy.y + 1.5, z: at.z, until: 10 },
+  ] as never[];
+  step(1 / 60);
+  assert.equal((fx as unknown as { hullFires: unknown[] }).hullFires.length, 1);
   // Nine tenths gone: the engine deck smokes and burns until it is killed,
   // and then the wreck's own fires take over.
   const own = fx as unknown as {

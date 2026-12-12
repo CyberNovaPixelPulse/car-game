@@ -586,8 +586,10 @@ export class TankVehicleAudio {
     }
 
     // Hydraulic turret traverse: pump whine rises with speed, gears chatter.
+    // The motor turns the turret on its ring, so holding it on its bearing
+    // while the hull turns under it drives the motor too.
     const traverse = running
-      ? clamp01(Math.abs(turret.yawRate) / AIMING.maxYawRate)
+      ? clamp01(Math.abs(turret.yawRate - tank.turnRate) / AIMING.maxYawRate)
       : 0;
     const r = graph.turret;
     r.whine.frequency.setTargetAtTime(150 + 330 * traverse, now, 0.06);
