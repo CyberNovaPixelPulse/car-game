@@ -138,7 +138,8 @@ export function battleView(
     dz = line.z + line.dz * zero - eye.z;
   const look = aim.look ?? 0;
   const yaw = Math.atan2(dx, -dz) + look;
-  const pitch = Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look));
+  const pitch =
+    Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look));
   return {
     ...eye,
     yaw,

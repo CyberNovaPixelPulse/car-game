@@ -59,6 +59,7 @@ export function mountVolumeControls(
     reset.onclick = () =>
       change({ master: 1, combat: 1, vehicle: 1, voice: 1 });
   for (const { key, input } of sliders)
-    if (input) input.oninput = () => change({ [key]: input.valueAsNumber / 100 });
+    if (input)
+      input.oninput = () => change({ [key]: input.valueAsNumber / 100 });
   show();
 }

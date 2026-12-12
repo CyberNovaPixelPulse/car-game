@@ -536,8 +536,7 @@ export class TankScene {
     this.tank.position.set(x, height, z);
     if (hullPitch === undefined && hullRoll === undefined)
       this.tank.rotation.y = -hullYaw;
-    else
-      this.tank.rotation.set(hullPitch ?? 0, -hullYaw, hullRoll ?? 0, "YXZ");
+    else this.tank.rotation.set(hullPitch ?? 0, -hullYaw, hullRoll ?? 0, "YXZ");
     this.turret.rotation.y = -turretYaw;
     this.elevation.rotation.x = pitch;
   }

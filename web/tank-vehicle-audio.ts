@@ -1045,10 +1045,7 @@ export class TankVehicleAudio {
 
     // Tracks: ground rumble, gravel grind and the turning squeal.
     const rumble = gain(0);
-    brown
-      .connect(filter("lowpass", 150))
-      .connect(rumble)
-      .connect(machineCabin);
+    brown.connect(filter("lowpass", 150)).connect(rumble).connect(machineCabin);
     const grind = gain(0);
     whiteB
       .connect(filter("bandpass", 480, 1.2))

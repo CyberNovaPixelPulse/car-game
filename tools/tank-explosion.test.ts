@@ -42,7 +42,11 @@ function battle(impacts: unknown[] = []) {
   };
 }
 
-type Sprites = { n: number; at: (i: number) => THREE.Vector3; alpha: (i: number) => number };
+type Sprites = {
+  n: number;
+  at: (i: number) => THREE.Vector3;
+  alpha: (i: number) => number;
+};
 function sprites(fx: unknown, name: "smoke" | "glow"): Sprites {
   const mesh = (fx as Record<string, { mesh: THREE.Mesh }>)[name].mesh;
   const g = mesh.geometry as THREE.InstancedBufferGeometry;
@@ -50,7 +54,8 @@ function sprites(fx: unknown, name: "smoke" | "glow"): Sprites {
   const tint = g.getAttribute("tint").array as Float32Array;
   return {
     n: g.instanceCount,
-    at: (i) => new THREE.Vector3(offset[i * 3], offset[i * 3 + 1], offset[i * 3 + 2]),
+    at: (i) =>
+      new THREE.Vector3(offset[i * 3], offset[i * 3 + 1], offset[i * 3 + 2]),
     alpha: (i) => tint[i * 4 + 3],
   };
 }
@@ -89,13 +94,17 @@ test("a shell burst on the hill stands on the hill, not under it", () => {
     }
     assert.equal(below, 0, `${name}: no sprite buried in the hill`);
   }
-  // The scorch and shock marks are draped over the ground under them.
+  // The scorch mark is draped over the ground under it.
   const decals = (fx as unknown as { decals: { mesh: THREE.Mesh }[] }).decals;
-  assert.ok(decals.length >= 2);
+  assert.equal(decals.length, 1);
   for (const { mesh } of decals) {
     const position = mesh.geometry.getAttribute("position");
     for (let i = 0; i < position.count; i += 7) {
-      const ground = terrainHeightAt(terrain, position.getX(i), position.getZ(i));
+      const ground = terrainHeightAt(
+        terrain,
+        position.getX(i),
+        position.getZ(i),
+      );
       assert.ok(Math.abs(position.getY(i) - ground - 0.07) < 1e-4);
     }
   }
@@ -107,7 +116,10 @@ test("a shell burst on the hill stands on the hill, not under it", () => {
 });
 
 test("a flame's soot travels unseen with it and shows as the flame chokes", () => {
-  const { fx, step } = burst(HILL_192_LEVEL.spawn.x, HILL_192_LEVEL.spawn.z - 30);
+  const { fx, step } = burst(
+    HILL_192_LEVEL.spawn.x,
+    HILL_192_LEVEL.spawn.z - 30,
+  );
   step(1 / 60);
   const early = sprites(fx, "smoke");
   let hidden = 0;
@@ -118,4 +130,103 @@ test("a flame's soot travels unseen with it and shows as the flame chokes", () =
   let dark = 0;
   for (let i = 0; i < later.n; i++) if (later.alpha(i) > 0.3) dark++;
   assert.ok(dark >= 5, "the smoke has taken over");
+});
+
+function enemyAt(x: number, z: number, hp = 200) {
+  return {
+    id: 101,
+    kind: "panzer",
+    x,
+    y: terrainHeightAt(terrain, x, z),
+    z,
+    yaw: 0.4,
+    turretYaw: 0.4,
+    width: 3.2,
+    height: 3,
+    depth: 5.5,
+    hp,
+    maxHp: 200,
+    phase: "aiming",
+    flashUntil: -1,
+  };
+}
+
+test("an armour-piercing round that does not kill sets the tank burning, and the fire rides with it", () => {
+  const fx = new BattleEffects(new THREE.Scene(), "medium");
+  const anchors = { enemyMuzzle: () => undefined, view: "gunner" as const };
+  const x = HILL_192_LEVEL.spawn.x + 20,
+    z = HILL_192_LEVEL.spawn.z - 50;
+  const enemy = enemyAt(x, z);
+  const state = battle();
+  state.weapon.targets = [enemy] as never[];
+  fx.update(state as never, anchors);
+  // Struck on its flank, a metre and a half up; it survives the hit.
+  enemy.hp = 20;
+  const at = {
+    x: x + Math.cos(enemy.yaw) * 1.7,
+    z: z + Math.sin(enemy.yaw) * 1.7,
+  };
+  state.time = 1 / 60;
+  state.weapon.impacts = [
+    { shell: "ap", id: 1, x: at.x, y: enemy.y + 1.5, z: at.z, until: 10 },
+  ] as never[];
+  fx.update(state as never, anchors);
+  const fires = (fx as unknown as { hullFires: { key: number }[] }).hullFires;
+  assert.deepEqual(
+    fires.map((f) => f.key),
+    [101],
+  );
+  // Flame bursts out of the plate right away.
+  const glow = sprites(fx, "glow");
+  let near = 0;
+  for (let i = 0; i < glow.n; i++)
+    if (glow.at(i).distanceTo(new THREE.Vector3(at.x, enemy.y + 1.5, at.z)) < 3)
+      near++;
+  assert.ok(near >= 3);
+  // It drives off; flames still lick out of the same hole on its flank.
+  const step = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      state.time += 1 / 60;
+      enemy.x += 2 / 60;
+      enemy.z += 1 / 60;
+      enemy.y = terrainHeightAt(terrain, enemy.x, enemy.z);
+      fx.update(state as never, anchors);
+    }
+  };
+  step(2);
+  const hole = new THREE.Vector3(
+    enemy.x + Math.cos(enemy.yaw) * 1.7,
+    enemy.y + 1.5,
+    enemy.z + Math.sin(enemy.yaw) * 1.7,
+  );
+  const flames = sprites(fx, "glow");
+  let riding = 0;
+  for (let i = 0; i < flames.n; i++)
+    if (flames.at(i).distanceTo(hole) < 2) riding++;
+  assert.ok(riding >= 3, "the fire follows the tank");
+  // Nine tenths gone: the engine deck smokes and burns until it is killed,
+  // and then the wreck's own fires take over.
+  const own = fx as unknown as {
+    hullFires: unknown[];
+    damage: Map<number, unknown>;
+  };
+  assert.ok(own.damage.has(101));
+  enemy.hp = 0;
+  step(1 / 60);
+  assert.equal(own.hullFires.length, 0);
+  assert.equal(own.damage.has(101), false);
+});
+
+test("nothing draws a hard yellow ring on the ground any more", () => {
+  const fx = new BattleEffects(new THREE.Scene(), "medium");
+  const pool = (
+    fx as unknown as {
+      decalPool: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
+    }
+  ).decalPool;
+  assert.ok(pool.length > 0);
+  for (const mesh of pool) {
+    assert.equal(mesh.material.blending, THREE.NormalBlending);
+    assert.ok(mesh.material.map, "every mark is the soft scorch texture");
+  }
 });

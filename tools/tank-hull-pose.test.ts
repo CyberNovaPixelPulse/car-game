@@ -249,7 +249,10 @@ test("crew views lean with the hull: all of it for the driver, most of it out of
   const hatch = battleView(hull, { yaw: 0, pitch: 0 }, "gunner");
   assert.ok(hatch.roll > 0 && hatch.roll < 0.1);
   const level = { x: 0, y: 0, z: 0, yaw: 0.3 };
-  assert.equal(battleView(level, { yaw: 0.2, pitch: 0.1 }, "machine-gun").roll, 0);
+  assert.equal(
+    battleView(level, { yaw: 0.2, pitch: 0.1 }, "machine-gun").roll,
+    0,
+  );
 });
 
 test("driving round a bend leans the hull out of the turn, and it settles when parked", () => {
@@ -260,8 +263,10 @@ test("driving round a bend leans the hull out of the turn, and it settles when p
     minX: -limit - 50,
     minZ: -limit - 50,
     spacing: 50,
-    elevations: Array.from({ length: Math.ceil((2 * limit + 100) / 50) + 1 }, () =>
-      Array.from({ length: Math.ceil((2 * limit + 100) / 50) + 1 }, () => 0),
+    elevations: Array.from(
+      { length: Math.ceil((2 * limit + 100) / 50) + 1 },
+      () =>
+        Array.from({ length: Math.ceil((2 * limit + 100) / 50) + 1 }, () => 0),
     ),
   };
   const level = {

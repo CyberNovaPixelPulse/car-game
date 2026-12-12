@@ -14,7 +14,13 @@ function field(time: number) {
       targets: [
         { id: 7, kind: "panzer", x: 0, z: -60, hp: 10, flashUntil: -1 },
       ],
-      impacts: [] as { id: number; shell: string; x: number; y: number; z: number }[],
+      impacts: [] as {
+        id: number;
+        shell: string;
+        x: number;
+        y: number;
+        z: number;
+      }[],
     },
     battle: {
       projectiles: [],
@@ -33,8 +39,11 @@ function listen(change: (state: ReturnType<typeof field>) => void) {
   const after = field(1.1);
   change(after);
   const plays: { kind: OneShot; options: PlayOptions }[] = [];
-  sounds.present(after as never, { role: "gunner", outside: false }, 10, (kind, _at, options = {}) =>
-    plays.push({ kind, options }),
+  sounds.present(
+    after as never,
+    { role: "gunner", outside: false },
+    10,
+    (kind, _at, options = {}) => plays.push({ kind, options }),
   );
   return plays;
 }

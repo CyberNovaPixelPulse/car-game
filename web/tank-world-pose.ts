@@ -65,8 +65,7 @@ export function hullDirection(
   const roll = hull.roll ?? 0;
   const rolledRight = Math.cos(roll) * right - Math.sin(roll) * up;
   const rolledUp = Math.sin(roll) * right + Math.cos(roll) * up;
-  const tiltedForward =
-    Math.cos(pitch) * forward - Math.sin(pitch) * rolledUp;
+  const tiltedForward = Math.cos(pitch) * forward - Math.sin(pitch) * rolledUp;
   const tiltedUp = Math.cos(pitch) * rolledUp + Math.sin(pitch) * forward;
   return {
     yaw: hull.yaw + Math.atan2(rolledRight, tiltedForward),

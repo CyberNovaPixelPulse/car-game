@@ -5,7 +5,9 @@ import { BOW_MG, MG_RULES } from "./tank-settings";
 import { M1919_TRACER, M2_TRACER, TracerRounds } from "./tank-tracers";
 import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
 import { SparkShower, type SparkSurface } from "./tank-sparks";
-import { terrainHeightAt } from "./tank-terrain";
+import { terrainHeightAt, type TerrainHeightGrid } from "./tank-terrain";
+import { restingHullPitch, restingHullRoll } from "./tank-suspension";
+import { hullPoint, type HullPose } from "./tank-world-pose";
 
 /**
  * Presentation-only battle effects in the spirit of arcade tank games:
@@ -44,7 +46,15 @@ const ATLAS = {
  */
 const SPRITES = {
   fire: { x: 0, y: 0, w: 1024, h: 1024, cols: 8, rows: 8, flipbook: true },
-  fireball: { x: 0, y: 1024, w: 2048, h: 1024, cols: 8, rows: 4, flipbook: true },
+  fireball: {
+    x: 0,
+    y: 1024,
+    w: 2048,
+    h: 1024,
+    cols: 8,
+    rows: 4,
+    flipbook: true,
+  },
   flash: { x: 1024, y: 0, w: 512, h: 512, cols: 2, rows: 2 },
   glow: { x: 1536, y: 0, w: 256, h: 256, cols: 1, rows: 1 },
   ring: { x: 1792, y: 0, w: 256, h: 256, cols: 1, rows: 1 },
@@ -429,6 +439,29 @@ export class BattleEffects {
   }[] = [];
   /** Ground height under a point: the hill's terrain, or the flat field. */
   private ground: (x: number, z: number) => number = () => 0;
+  /** The hill, to lay an enemy hull on it as the scene draws it. */
+  private terrain?: TerrainHeightGrid;
+  /**
+   * Fires burning where shells struck a hull, kept in that hull's own frame
+   * (right, up, forward) so they ride with it as it drives. Key: enemy id,
+   * 0 for our tank.
+   */
+  private hullFires: {
+    key: number;
+    right: number;
+    up: number;
+    forward: number;
+    size: number;
+    /** Flames until then; smoke only after, until `until`. */
+    flames: number;
+    until: number;
+    flame: number;
+    smoke: number;
+  }[] = [];
+  /** Badly hurt enemies smoking from the engine deck: emission carry-over. */
+  private damage = new Map<number, { smoke: number; flame: number }>();
+  private hullEuler = new THREE.Euler();
+  private hullTurn = new THREE.Quaternion();
   private density: number;
   private time = 0;
   private primed = false;
@@ -444,7 +477,6 @@ export class BattleEffects {
   private delayed: { at: number; run: () => void }[] = [];
   private wreckClock = 0;
   private recoilOffset = new THREE.Vector3();
-  private rings!: Particles;
   /** Clods of earth thrown out of a crater, trailing dust as they fly. */
   private clods: {
     p: THREE.Vector3;
@@ -472,15 +504,11 @@ export class BattleEffects {
     life: number;
     hot: boolean;
   }[] = [];
+  /** Scorch marks left on the ground, draped over it (layDecal). */
   private decals: {
     mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
     born: number;
     life: number;
-    radius: number;
-    kind: "shock" | "scorch";
-    x: number;
-    z: number;
-    angle: number;
   }[] = [];
   private decalPool: THREE.Mesh<
     THREE.BufferGeometry,
@@ -521,35 +549,26 @@ export class BattleEffects {
       c.fillRect(0, 0, n, n);
     });
     this.maps = [glowMap, smokeMap, scorchMap];
-    this.rings = new Particles(96, glowMap, ATLAS.glow, "ring", true);
-    scene.add(this.rings.mesh, this.rounds.mesh);
-    // Ground decals: expanding shock rings and lingering scorch marks. Their
-    // vertices are laid on the terrain each time (layDecal), so they hug a
-    // slope instead of cutting into it.
-    for (let i = 0; i < 14; i++) {
-      const shock = i < 5;
-      const geometry = shock
-        ? new THREE.RingGeometry(0.82, 1, 56)
-        : new THREE.PlaneGeometry(2, 2, 12, 12);
+    scene.add(this.rounds.mesh);
+    // Scorch marks. Their vertices are laid on the terrain each time
+    // (layDecal), so they hug a slope instead of cutting into it.
+    for (let i = 0; i < 9; i++) {
+      const geometry = new THREE.PlaneGeometry(2, 2, 12, 12);
       geometry.userData.flat = Float32Array.from(
         geometry.getAttribute("position").array,
       );
       const mesh = new THREE.Mesh(
         geometry,
         new THREE.MeshBasicMaterial({
-          map: shock ? null : scorchMap,
-          color: shock ? 0xffb35a : 0xffffff,
+          map: scorchMap,
           transparent: true,
           depthWrite: false,
-          blending: shock ? THREE.AdditiveBlending : THREE.NormalBlending,
           polygonOffset: true,
           polygonOffsetFactor: -4,
-          toneMapped: !shock,
         }),
       );
       mesh.frustumCulled = false;
       mesh.visible = false;
-      mesh.userData.shock = shock;
       scene.add(mesh);
       this.decalPool.push(mesh);
     }
@@ -583,16 +602,14 @@ export class BattleEffects {
   /** True while anything is still moving, so the scene keeps drawing frames. */
   get busy() {
     return (
-      this.glow.alive +
-        this.smoke.alive +
-        this.rings.alive +
-        this.sparkShower.alive >
-        0 ||
+      this.glow.alive + this.smoke.alive + this.sparkShower.alive > 0 ||
       this.rounds.flying > 0 ||
       this.hull.moving ||
       this.jolt.moving ||
       this.embers.length > 0 ||
       this.clods.length > 0 ||
+      this.hullFires.length > 0 ||
+      this.damage.size > 0 ||
       this.fires.length > 0 ||
       this.decals.length > 0 ||
       this.time - this.firedAt < 1.4 ||
@@ -627,6 +644,7 @@ export class BattleEffects {
         level === HILL_192_LEVEL.id
           ? HILL_192_LEVEL.battlefield.terrain
           : undefined;
+      this.terrain = terrain;
       this.ground = terrain
         ? (x, z) => terrainHeightAt(terrain, x, z)
         : () => 0;
@@ -730,6 +748,9 @@ export class BattleEffects {
       const hp = this.enemyHp.get(t.id);
       if (hp !== undefined && hp > 0 && t.hp <= 0) {
         this.deathAt.set(t.id, now);
+        // The wreck's own fires take over from the ones on its hull.
+        this.hullFires = this.hullFires.filter((f) => f.key !== t.id);
+        this.damage.delete(t.id);
         this.destroyed(t.x, t.z);
       }
       this.enemyFlash.set(t.id, t.flashUntil);
@@ -750,9 +771,12 @@ export class BattleEffects {
       if (hit.shell === "he") {
         const struck = this.struck(at, w.targets, ground, incoming);
         this.explosion(at, 1.5, struck.surface);
+        if (struck.target) this.ignite(state, struck.target.id, at, 1.3);
       } else if (hit.shell === "ap") {
         const struck = this.struck(at, w.targets, ground, incoming);
         this.strike(at, struck.surface, struck.normal, incoming, 1.4);
+        // A round through the armour sets the tank burning where it went in.
+        if (struck.target) this.ignite(state, struck.target.id, at, 1.2);
       } else this.smokePop(at);
     }
     if (this.impacts.size > 64)
@@ -784,6 +808,9 @@ export class BattleEffects {
       ).addScaledVector(incoming, -Math.min(reach, 3) * 0.95);
       const normal = incoming.clone().negate().setY(0.15).normalize();
       this.strike(at, "armour", normal, incoming, 1.3);
+      // On our own hull it flares and dies down soon, so it never hides the
+      // view for long.
+      this.ignite(state, 0, at, 0.65, true);
     }
     this.hitAt = state.battle.lastHitAt;
     // Enemy rounds that hit a wall or bank short of us.
@@ -879,6 +906,8 @@ export class BattleEffects {
       });
       this.flyClods(dt);
       this.tendFires(dt);
+      this.tendHullFires(state, dt);
+      this.tendDamage(state, dt);
     }
     this.decals = this.decals.filter((d) => {
       const t = (now - d.born) / d.life;
@@ -886,10 +915,7 @@ export class BattleEffects {
         d.mesh.visible = false;
         return false;
       }
-      if (d.kind === "shock") {
-        this.layDecal(d.mesh, d.x, d.z, d.radius * Math.sqrt(t) + 0.1, d.angle);
-        d.mesh.material.opacity = (1 - t) * 0.9;
-      } else d.mesh.material.opacity = Math.min(1, (1 - t) * 4) * 0.85;
+      d.mesh.material.opacity = Math.min(1, (1 - t) * 4) * 0.85;
       return true;
     });
     this.delayed = this.delayed.filter((d) => {
@@ -910,7 +936,6 @@ export class BattleEffects {
     this.flashes = this.flashes.filter((f) => now < f.until);
     this.glow.step(dt);
     this.smoke.step(dt);
-    this.rings.step(dt);
     this.rounds.step(dt);
     this.sparkShower.step(dt);
   }
@@ -1086,36 +1111,17 @@ export class BattleEffects {
     this.turretOffset.set(id, offset);
   }
 
-  private decal(
-    at: THREE.Vector3,
-    kind: "shock" | "scorch",
-    radius: number,
-    life: number,
-  ) {
-    const pool = this.decalPool.filter(
-      (m) => m.userData.shock === (kind === "shock"),
-    );
+  /** A scorch mark on the ground; the oldest is reused when all are out. */
+  private decal(at: THREE.Vector3, radius: number, life: number) {
     const mesh =
-      pool.find((m) => !m.visible) ??
-      this.decals
-        .filter((d) => d.kind === kind)
-        .sort((a, b) => a.born - b.born)[0]?.mesh;
+      this.decalPool.find((m) => !m.visible) ??
+      [...this.decals].sort((a, b) => a.born - b.born)[0]?.mesh;
     if (!mesh) return;
     this.decals = this.decals.filter((d) => d.mesh !== mesh);
-    const angle = Math.random() * Math.PI * 2;
-    this.layDecal(mesh, at.x, at.z, kind === "scorch" ? radius : 0.1, angle);
-    mesh.material.opacity = kind === "scorch" ? 0.85 : 0.9;
+    this.layDecal(mesh, at.x, at.z, radius, Math.random() * Math.PI * 2);
+    mesh.material.opacity = 0.85;
     mesh.visible = true;
-    this.decals.push({
-      mesh,
-      born: this.time,
-      life,
-      radius,
-      kind,
-      x: at.x,
-      z: at.z,
-      angle,
-    });
+    this.decals.push({ mesh, born: this.time, life });
   }
 
   /** Lay a decal's flat layout on the ground: turned, sized and draped. */
@@ -1321,7 +1327,8 @@ export class BattleEffects {
 
   /**
    * A shell bursting the way war films show one. A white flash lights the
-   * field and a pale shock races out; a rolling fireball chokes into its own
+   * field and its pressure wave whips a ring of dust off the ground; a
+   * rolling fireball chokes into its own
    * black soot, lit orange from below while it still burns. On earth, fingers
    * of soil and clods are flung up in a fountain and rain back trailing dust,
    * a skirt of dust rushes out over the ground and small fires are left in
@@ -1343,11 +1350,7 @@ export class BattleEffects {
     this.groundShock(at, s, floor, surface);
     this.smokeColumn(at, s, surface);
     // Burning fragments arcing out with fire trails.
-    for (
-      let i = 0;
-      i < this.n(earth ? 6 : surface === "wreck" ? 18 : 11);
-      i++
-    )
+    for (let i = 0; i < this.n(earth ? 6 : surface === "wreck" ? 18 : 11); i++)
       this.embers.push({
         p: at.clone().setY(at.y + 0.3),
         v: new THREE.Vector3(random(-1, 1), random(0.3, 1.2), random(-1, 1))
@@ -1380,7 +1383,7 @@ export class BattleEffects {
       }
   }
 
-  /** The flash, the air shock and the light it throws on everything near. */
+  /** The flash, the air lit round it and the light it throws on everything near. */
   private blastFlash(at: THREE.Vector3, s: number, surface: BlastSurface) {
     const still = () => new THREE.Vector3();
     this.glow.spawn({
@@ -1481,8 +1484,11 @@ export class BattleEffects {
         position: at
           .clone()
           .add(
-            new THREE.Vector3(random(-1, 1), random(0.4, 1.4), random(-1, 1))
-              .multiplyScalar(s),
+            new THREE.Vector3(
+              random(-1, 1),
+              random(0.4, 1.4),
+              random(-1, 1),
+            ).multiplyScalar(s),
           ),
         velocity: new THREE.Vector3(
           random(-2, 2),
@@ -1491,7 +1497,7 @@ export class BattleEffects {
         ).multiplyScalar(Math.sqrt(s)),
         life: random(1.1, 1.8),
         size: [random(3, 4.5) * s * big, random(7, 9) * s * big],
-        from: [1.55, 0.66, 0.27, 0.85],
+        from: [1.5, 0.74, 0.3, 0.7],
         to: [0.22, 0.19, 0.17, 0],
         drag: 2.6,
         gravity: -1.5,
@@ -1533,8 +1539,20 @@ export class BattleEffects {
     for (let i = 0; i < this.n(7); i++) {
       const brown = random(0.17, 0.25);
       this.smoke.spawn({
-        position: at.clone().add(v3(random(-0.5, 0.5), random(0.5, 2), random(-0.5, 0.5)).multiplyScalar(s)),
-        velocity: v3(random(-1.5, 1.5), random(12, 20) * Math.sqrt(s), random(-1.5, 1.5)),
+        position: at
+          .clone()
+          .add(
+            v3(
+              random(-0.5, 0.5),
+              random(0.5, 2),
+              random(-0.5, 0.5),
+            ).multiplyScalar(s),
+          ),
+        velocity: v3(
+          random(-1.5, 1.5),
+          random(12, 20) * Math.sqrt(s),
+          random(-1.5, 1.5),
+        ),
         life: random(2.2, 3.4),
         size: [random(2, 3) * s, random(7, 9) * s],
         from: [brown, brown * 0.85, brown * 0.68, 0.9],
@@ -1555,7 +1573,14 @@ export class BattleEffects {
       ).multiplyScalar(random(8, 19) * Math.sqrt(s));
       const size = random(0.22, 0.5) * Math.sqrt(s);
       const life = random(1.4, 2.4);
-      this.clods.push({ p: at.clone(), v: v.clone(), age: 0, life, size, trail: 0 });
+      this.clods.push({
+        p: at.clone(),
+        v: v.clone(),
+        age: 0,
+        life,
+        size,
+        trail: 0,
+      });
       const brown = random(0.14, 0.24);
       this.smoke.spawn({
         sprite: "dirt",
@@ -1575,9 +1600,11 @@ export class BattleEffects {
       this.smoke.spawn({
         sprite: "dirt",
         position: at.clone(),
-        velocity: v3(random(-6, 6), random(8, 20), random(-6, 6)).multiplyScalar(
-          Math.sqrt(s),
-        ),
+        velocity: v3(
+          random(-6, 6),
+          random(8, 20),
+          random(-6, 6),
+        ).multiplyScalar(Math.sqrt(s)),
         life: random(1.2, 2),
         size: [random(0.12, 0.3), random(0.12, 0.3)],
         from: [0.14, 0.11, 0.08, 1],
@@ -1590,8 +1617,16 @@ export class BattleEffects {
     for (let i = 0; i < this.n(12); i++) {
       const brown = random(0.28, 0.38);
       this.smoke.spawn({
-        position: at.clone().add(v3(random(-1, 1), random(0.5, 2), random(-1, 1)).multiplyScalar(s)),
-        velocity: v3(random(-2.5, 2.5), random(6, 14) * Math.sqrt(s), random(-2.5, 2.5)),
+        position: at
+          .clone()
+          .add(
+            v3(random(-1, 1), random(0.5, 2), random(-1, 1)).multiplyScalar(s),
+          ),
+        velocity: v3(
+          random(-2.5, 2.5),
+          random(6, 14) * Math.sqrt(s),
+          random(-2.5, 2.5),
+        ),
         life: random(3.5, 5.5),
         size: [random(2.5, 3.5) * s, random(9, 12) * s],
         from: [brown, brown * 0.85, brown * 0.66, 0.82],
@@ -1611,7 +1646,11 @@ export class BattleEffects {
       this.smoke.spawn({
         sprite: "dirt",
         position: at.clone(),
-        velocity: new THREE.Vector3(random(-1, 1), random(0.2, 1.3), random(-1, 1))
+        velocity: new THREE.Vector3(
+          random(-1, 1),
+          random(0.2, 1.3),
+          random(-1, 1),
+        )
           .normalize()
           .multiplyScalar(random(7, 17) * Math.sqrt(s)),
         life: random(1.2, 2.2),
@@ -1627,8 +1666,10 @@ export class BattleEffects {
   }
 
   /**
-   * The blast's breath along the ground: a skirt of dust rushing out from
-   * the burst over whatever the ground does, the shock ring and the scorch.
+   * The blast's breath along the ground. The pressure wave itself shows only
+   * in what it lifts: a thin ring of dust whipped off the ground that races
+   * out and stalls within a few metres, then the heavier skirt of dust
+   * rolling after it, over whatever the ground does; and the scorch.
    */
   private groundShock(
     at: THREE.Vector3,
@@ -1639,13 +1680,33 @@ export class BattleEffects {
     const earth = surface === "ground" || surface === "wreck";
     const near = at.y - floor < 2.5 * s;
     if (!near) return;
+    const tone = earth ? [0.56, 0.49, 0.38] : [0.6, 0.58, 0.55];
+    const whip = this.n(36);
+    for (let i = 0; i < whip; i++) {
+      const a = (i / whip) * Math.PI * 2 + random(-0.09, 0.09);
+      const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const x = at.x + out.x * 0.8 * s,
+        z = at.z + out.z * 0.8 * s;
+      this.smoke.spawn({
+        position: new THREE.Vector3(x, this.ground(x, z) + 0.3, z),
+        velocity: out
+          .multiplyScalar(random(28, 40) * Math.sqrt(s))
+          .setY(random(0.6, 1.6)),
+        life: random(0.6, 1),
+        size: [0.6 * s, random(2.6, 3.6) * s],
+        from: [tone[0] + 0.06, tone[1] + 0.06, tone[2] + 0.06, 0.5],
+        to: [tone[0] + 0.14, tone[1] + 0.14, tone[2] + 0.15, 0],
+        drag: 5.5,
+        gravity: -0.3,
+        spin: random(-0.5, 0.5),
+      });
+    }
     const ring = this.n(24);
     for (let i = 0; i < ring; i++) {
       const a = (i / ring) * Math.PI * 2 + random(-0.1, 0.1);
       const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
       const x = at.x + out.x * 1.2 * s,
         z = at.z + out.z * 1.2 * s;
-      const tone = earth ? [0.56, 0.49, 0.38] : [0.6, 0.58, 0.55];
       this.smoke.spawn({
         position: new THREE.Vector3(x, this.ground(x, z) + 0.5, z),
         velocity: out.multiplyScalar(random(9, 16) * s).setY(random(0.5, 1.5)),
@@ -1658,8 +1719,7 @@ export class BattleEffects {
         spin: random(-0.4, 0.4),
       });
     }
-    this.decal(at, "shock", 14 * s, 0.5);
-    if (surface !== "armour") this.decal(at, "scorch", 2.4 * s, 16);
+    if (surface !== "armour") this.decal(at, 2.4 * s, 16);
   }
 
   /** Smoke left hanging: dark and oily off burning steel, browner off earth. */
@@ -1671,8 +1731,11 @@ export class BattleEffects {
         position: at
           .clone()
           .add(
-            new THREE.Vector3(random(-2, 2), random(1, 3), random(-2, 2))
-              .multiplyScalar(s),
+            new THREE.Vector3(
+              random(-2, 2),
+              random(1, 3),
+              random(-2, 2),
+            ).multiplyScalar(s),
           ),
         velocity: new THREE.Vector3(
           random(-2.5, 2.5),
@@ -1735,6 +1798,183 @@ export class BattleEffects {
     });
   }
 
+  /** A hull as the scene draws it: ours as the host poses it, an enemy laid on the hill. */
+  private hullPose(state: TankState, key: number): HullPose | undefined {
+    if (key === 0) return state.tank;
+    const t = state.weapon.targets.find((t) => t.id === key);
+    if (!t || t.hp <= 0) return undefined;
+    const ground = this.terrain;
+    return ground
+      ? {
+          x: t.x,
+          y: t.y,
+          z: t.z,
+          yaw: t.yaw,
+          pitch: restingHullPitch(ground, t),
+          roll: restingHullRoll(ground, t),
+        }
+      : { x: t.x, y: t.y, z: t.z, yaw: t.yaw };
+  }
+
+  /**
+   * Set a fire burning where a shell struck a hull. It is kept in the hull's
+   * frame and rides with it; a crew that drives on trails its smoke.
+   */
+  private ignite(
+    state: TankState,
+    key: number,
+    at: THREE.Vector3,
+    size: number,
+    brief = false,
+  ) {
+    const pose = this.hullPose(state, key);
+    if (!pose) return;
+    // The hull's YXZ turn undone: world to right/up/forward.
+    this.hullEuler.set(pose.pitch ?? 0, -pose.yaw, pose.roll ?? 0, "YXZ");
+    const local = at
+      .clone()
+      .sub(new THREE.Vector3(pose.x, pose.y ?? 0, pose.z))
+      .applyQuaternion(this.hullTurn.setFromEuler(this.hullEuler).invert());
+    const burning = this.hullFires.filter((f) => f.key === key);
+    if (burning.length >= 3)
+      this.hullFires.splice(this.hullFires.indexOf(burning[0]), 1);
+    this.hullFires.push({
+      key,
+      right: local.x,
+      up: local.y,
+      forward: -local.z,
+      size,
+      flames: this.time + (brief ? random(1.2, 1.8) : random(3, 5)),
+      until: this.time + (brief ? 3.5 : random(8, 11)),
+      flame: 0,
+      smoke: 0,
+    });
+  }
+
+  /** Fires on hulls: flames licking out of the hole, then black smoke. */
+  private tendHullFires(state: TankState, dt: number) {
+    this.hullFires = this.hullFires.filter((f) => {
+      const pose = this.hullPose(state, f.key);
+      if (!pose || this.time >= f.until) return false;
+      const p = hullPoint(pose, f.right, f.up, f.forward);
+      const at = new THREE.Vector3(p.x, p.y, p.z);
+      const burning = this.time < f.flames;
+      f.flame += dt * (burning ? 16 : 0) * this.density;
+      while (f.flame > 1) {
+        f.flame -= 1;
+        this.glow.spawn({
+          sprite: "fire",
+          position: at
+            .clone()
+            .add(
+              new THREE.Vector3(
+                random(-0.25, 0.25),
+                0,
+                random(-0.25, 0.25),
+              ).multiplyScalar(f.size),
+            ),
+          velocity: new THREE.Vector3(
+            random(-0.3, 0.3),
+            random(1.4, 2.6),
+            random(-0.3, 0.3),
+          ),
+          life: random(0.3, 0.55),
+          size: [f.size * 0.8, f.size * 2],
+          from: [1.7, 1.45, 1.2, 0.95],
+          to: [1, 0.75, 0.6, 0.4],
+          gravity: -1.2,
+        });
+      }
+      f.smoke += dt * (burning ? 5 : 2.5) * this.density;
+      while (f.smoke > 1) {
+        f.smoke -= 1;
+        const tone = burning ? random(0.08, 0.15) : random(0.22, 0.32);
+        this.smoke.spawn({
+          position: at.clone().setY(at.y + 0.4 * f.size),
+          velocity: new THREE.Vector3(
+            random(-0.25, 0.25),
+            random(1.2, 2.2),
+            random(-0.25, 0.25),
+          ),
+          life: random(2.5, 4),
+          size: [f.size * 0.7, f.size * random(3.5, 5)],
+          from: [tone, tone * 0.97, tone * 0.94, burning ? 0.75 : 0.45],
+          to: [0.45, 0.44, 0.42, 0],
+          drag: 0.9,
+          gravity: -0.6,
+          spin: random(-0.4, 0.4),
+        });
+      }
+      return true;
+    });
+  }
+
+  /**
+   * A crew badly hurt keeps smoking from its engine deck, more the worse it
+   * is, and past seven tenths gone small flames lick out there too.
+   */
+  private tendDamage(state: TankState, dt: number) {
+    for (const t of state.weapon.targets) {
+      const harm = t.hp > 0 ? 1 - t.hp / t.maxHp : 0;
+      if (harm < 0.4) {
+        this.damage.delete(t.id);
+        continue;
+      }
+      const pose = this.hullPose(state, t.id);
+      if (!pose) continue;
+      let carry = this.damage.get(t.id);
+      if (!carry) this.damage.set(t.id, (carry = { smoke: 0, flame: 0 }));
+      const deck = () => {
+        const p = hullPoint(
+          pose,
+          random(-0.25, 0.25) * t.width,
+          t.height * 0.8,
+          -t.depth * 0.33,
+        );
+        return new THREE.Vector3(p.x, p.y, p.z);
+      };
+      carry.smoke += dt * (2 + 7 * (harm - 0.4)) * this.density;
+      while (carry.smoke > 1) {
+        carry.smoke -= 1;
+        const tone = random(0.1, 0.2) + (0.7 - Math.min(0.7, harm)) * 0.3;
+        this.smoke.spawn({
+          position: deck(),
+          velocity: new THREE.Vector3(
+            random(-0.2, 0.2),
+            random(1, 2),
+            random(-0.2, 0.2),
+          ),
+          life: random(3, 4.5),
+          size: [0.7, random(3.5, 5)],
+          from: [tone, tone * 0.97, tone * 0.94, 0.7],
+          to: [0.46, 0.45, 0.43, 0],
+          drag: 0.9,
+          gravity: -0.6,
+          spin: random(-0.4, 0.4),
+        });
+      }
+      if (harm < 0.7) continue;
+      carry.flame += dt * 9 * this.density;
+      while (carry.flame > 1) {
+        carry.flame -= 1;
+        this.glow.spawn({
+          sprite: "fire",
+          position: deck(),
+          velocity: new THREE.Vector3(
+            random(-0.3, 0.3),
+            random(1.2, 2.2),
+            random(-0.3, 0.3),
+          ),
+          life: random(0.3, 0.5),
+          size: [0.7, 1.7],
+          from: [1.6, 1.35, 1.1, 0.9],
+          to: [1, 0.7, 0.55, 0.35],
+          gravity: -1,
+        });
+      }
+    }
+  }
+
   /** Little fires licking in the crater, then a thread of smoke. */
   private tendFires(dt: number) {
     this.fires = this.fires.filter((f) => {
@@ -1746,8 +1986,18 @@ export class BattleEffects {
           sprite: "fire",
           position: f.p
             .clone()
-            .add(new THREE.Vector3(random(-0.3, 0.3), 0, random(-0.3, 0.3)).multiplyScalar(f.size)),
-          velocity: new THREE.Vector3(random(-0.3, 0.3), random(1.2, 2.4), random(-0.3, 0.3)),
+            .add(
+              new THREE.Vector3(
+                random(-0.3, 0.3),
+                0,
+                random(-0.3, 0.3),
+              ).multiplyScalar(f.size),
+            ),
+          velocity: new THREE.Vector3(
+            random(-0.3, 0.3),
+            random(1.2, 2.4),
+            random(-0.3, 0.3),
+          ),
           life: random(0.35, 0.65),
           size: [f.size * 0.7, f.size * 1.3],
           from: [1.6, 1.4, 1.2, 0.95],
@@ -1761,7 +2011,11 @@ export class BattleEffects {
         const tone = burning ? random(0.12, 0.2) : random(0.32, 0.4);
         this.smoke.spawn({
           position: f.p.clone().setY(f.p.y + f.size),
-          velocity: new THREE.Vector3(random(-0.2, 0.2), random(1, 1.8), random(-0.2, 0.2)),
+          velocity: new THREE.Vector3(
+            random(-0.2, 0.2),
+            random(1, 1.8),
+            random(-0.2, 0.2),
+          ),
           life: random(2.5, 4),
           size: [f.size * 0.8, f.size * (burning ? 4.5 : 3.5)],
           from: [tone, tone * 0.97, tone * 0.94, burning ? 0.6 : 0.35],
@@ -1784,7 +2038,12 @@ export class BattleEffects {
     targets: TankState["weapon"]["targets"],
     ground: number,
     incoming: THREE.Vector3,
-  ): { surface: "armour" | "cover" | "ground"; normal: THREE.Vector3 } {
+  ): {
+    surface: "armour" | "cover" | "ground";
+    normal: THREE.Vector3;
+    /** The enemy whose armour it was. */
+    target?: TankState["weapon"]["targets"][number];
+  } {
     for (const t of targets) {
       const base = t.y ?? 0;
       const c = Math.cos(t.yaw),
@@ -1814,7 +2073,7 @@ export class BattleEffects {
             : new THREE.Vector3(sn, 0, -c).multiplyScalar(
                 Math.sign(ahead) || 1,
               );
-      return { surface: "armour", normal };
+      return { surface: "armour", normal, target: t };
     }
     if (at.y - ground < 0.35)
       return { surface: "ground", normal: new THREE.Vector3(0, 1, 0) };
@@ -1872,13 +2131,15 @@ export class BattleEffects {
         from: [1, 1, 0.92, 1],
         to: [1, 0.75, 0.4, 0],
       });
-      this.rings.spawn({
-        position: at.clone(),
+      // The air round the strike lit up for an instant, soft-edged.
+      this.glow.spawn({
+        sprite: "glow",
+        position: at.clone().addScaledVector(normal, 0.4),
         velocity: still(),
-        life: 0.3,
-        size: [1, 9],
-        from: [1, 0.95, 0.8, 0.9],
-        to: [1, 0.6, 0.2, 0],
+        life: 0.22,
+        size: [3 * scale, 7 * scale],
+        from: [1, 0.78, 0.5, 0.6],
+        to: [0.7, 0.35, 0.12, 0],
       });
       // Where the round struck, the plate glows red-hot and cools.
       this.glow.spawn({
@@ -1900,7 +2161,41 @@ export class BattleEffects {
           drag: 1.8,
           gravity: -0.6,
         });
-      this.flash(at, 30 * scale, 0.1, 0xfff0c0);
+      // Fire bursts back out of the struck plate and chokes into soot.
+      for (let i = 0; i < this.n(4); i++) {
+        const velocity = out(random(2.5, 5.5), 2).add(
+          new THREE.Vector3(0, random(0.5, 1.5), 0),
+        );
+        const life = random(0.4, 0.65);
+        const width = random(2.2, 3.2) * scale;
+        const position = at.clone().addScaledVector(normal, 0.25);
+        this.glow.spawn({
+          sprite: "fireball",
+          position,
+          velocity,
+          life,
+          size: [width * 0.35, width],
+          from: [2.2, 1.85, 1.5, 1],
+          to: [1.3, 0.95, 0.8, 0.8],
+          drag: 4.5,
+          gravity: -3,
+          spin: random(-1, 1),
+        });
+        const dark = random(0.06, 0.12);
+        this.smoke.spawn({
+          position: position.clone(),
+          velocity: velocity.clone(),
+          delay: life * 0.5,
+          life: random(3, 5),
+          size: [width * 0.6, width * 1.8],
+          from: [dark, dark * 0.95, dark * 0.9, 0.85],
+          to: [0.42, 0.4, 0.38, 0],
+          drag: 4.5,
+          gravity: -5,
+          spin: random(-0.4, 0.4),
+        });
+      }
+      this.flash(at, 45 * scale, 0.6, 0xffb060, 30, 0.25);
       return;
     }
     const stone = surface === "cover";
@@ -2021,7 +2316,9 @@ export class BattleEffects {
               sprite: "fireball",
               position: ring
                 .clone()
-                .add(new THREE.Vector3(random(-0.4, 0.4), 0, random(-0.4, 0.4))),
+                .add(
+                  new THREE.Vector3(random(-0.4, 0.4), 0, random(-0.4, 0.4)),
+                ),
               velocity: new THREE.Vector3(
                 random(-1.2, 1.2),
                 random(13, 19),
@@ -2164,10 +2461,11 @@ export class BattleEffects {
     this.jolt.reset();
     this.glow.clear();
     this.smoke.clear();
-    this.rings.clear();
     this.embers = [];
     this.clods = [];
     this.fires = [];
+    this.hullFires = [];
+    this.damage.clear();
     for (const d of this.decals) d.mesh.visible = false;
     this.decals = [];
     this.deathAt.clear();
@@ -2190,14 +2488,12 @@ export class BattleEffects {
     this.scene.remove(
       this.glow.mesh,
       this.smoke.mesh,
-      this.rings.mesh,
       ...this.lights,
       ...this.decalPool,
     );
     this.scene.remove(this.sparkShower.mesh);
     this.glow.dispose();
     this.smoke.dispose();
-    this.rings.dispose();
     this.rounds.dispose();
     this.sparkShower.dispose();
     for (const mesh of this.decalPool) {
