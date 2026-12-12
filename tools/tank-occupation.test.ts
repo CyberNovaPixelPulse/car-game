@@ -48,12 +48,11 @@ test("an occupation can be won with normal solo controls and restarted", () => {
     return runtime.frame(now).view;
   };
   runtime.startPractice(1000, "driver", HILL_192_LEVEL);
-  // Everyone but the counterattack, which waits for A to fall.
+  // The counterattack stays off the field until A falls.
   assert.equal(
     frame(0).weapon.targets.length,
-    HILL_192_LEVEL.enemies.filter(
-      (enemy) => enemy.deployment?.mode !== "reserve",
-    ).length,
+    HILL_192_LEVEL.enemies.filter((e) => e.deployment?.mode !== "reserve")
+      .length,
   );
   assert.equal(frame(0).occupation?.phase, "approach");
 
@@ -295,7 +294,15 @@ test("Hill 192 is taken in two stages: A at the farm crossroads, then B on the s
   assert.equal(HILL_192_LEVEL.captureSeconds, 15);
 
   const core = new TankCore((slot) => roles[slot]);
-  core.start({ ...start, occupation: HILL_192_LEVEL });
+  // Parked on A with the garrison away, to read the objective flow alone.
+  core.start({
+    ...start,
+    occupation: {
+      ...HILL_192_LEVEL,
+      spawn: { x: -110, z: -75, yaw: Math.PI },
+      enemies: [],
+    },
+  });
   core.input(0, 0);
   const objective = () => occupationObjective(core.view().occupation!);
   assert.equal(objective().name, "A 點・南側農莊路口");
@@ -852,16 +859,49 @@ test("the runtime restarts from the checkpoint in place with the same crew role"
   );
 });
 
-test("Hill 192 marks exactly the garrisons nearer A than B as guarding the approach", () => {
-  const { checkpoint, zone } = HILL_192_LEVEL;
+test("Hill 192 marks exactly the garrisons on the approach to A as guarding it", () => {
+  // The approach is the ground between spawn and A: closer to the spawn than
+  // A itself is. Garrisons past A (lane, west loop, summit) are not on it.
+  const { checkpoint, spawn } = HILL_192_LEVEL;
+  const toA = Math.hypot(checkpoint!.x - spawn.x, checkpoint!.z - spawn.z);
+  let approach = 0;
   for (const enemy of HILL_192_LEVEL.enemies) {
     if (enemy.deployment?.mode === "reserve") {
       assert.ok(!enemy.beforeCheckpoint);
       continue;
     }
-    const nearerA =
-      Math.hypot(enemy.x - checkpoint!.x, enemy.z - checkpoint!.z) <
-      Math.hypot(enemy.x - zone.x, enemy.z - zone.z);
-    assert.equal(!!enemy.beforeCheckpoint, nearerA, `${enemy.x},${enemy.z}`);
+    const onApproach = Math.hypot(enemy.x - spawn.x, enemy.z - spawn.z) < toA;
+    if (onApproach) approach++;
+    assert.equal(
+      !!enemy.beforeCheckpoint,
+      onApproach,
+      `${enemy.x},${enemy.z}`,
+    );
   }
+  assert.ok(approach >= 2, "both routes to A are garrisoned");
+});
+
+test("restarting Hill 192 from A puts the counterattack warning back on air", () => {
+  const A = HILL_192_LEVEL.checkpoint!;
+  const core = startOccupation({
+    ...HILL_192_LEVEL,
+    spawn: { x: A.x, z: A.z, yaw: Math.PI },
+    enemies: [],
+  });
+  const radio = () => occupationRadio(core.view());
+  core.step(A.captureSeconds + 0.5);
+  assert.equal(core.view().occupation!.stage, "final");
+  assert.equal(radio()?.cue, "counterattack");
+  core.step(RADIO_SECONDS + 0.5);
+  assert.equal(radio(), undefined, "the first warning has cleared");
+  destroyTank(core);
+  assert.equal(radio(), undefined, "silent on the defeat screen");
+
+  assert.equal(core.restartFromCheckpoint(2000), true);
+  assert.equal(core.view().occupation!.checkpointAt, core.view().time);
+  assert.equal(radio()?.cue, "counterattack", "the reserves roll out again");
+  core.step(RADIO_SECONDS - 0.5);
+  assert.equal(radio()?.cue, "counterattack");
+  core.step(1);
+  assert.equal(radio(), undefined);
 });
