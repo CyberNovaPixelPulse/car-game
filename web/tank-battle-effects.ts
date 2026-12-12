@@ -424,7 +424,6 @@ export class BattleEffects {
     number,
     { x: number; z: number; speed: number; dust: number; smoke: number }
   >();
-  private turretOffset = new Map<number, THREE.Vector3>();
   private scratch = new THREE.Vector3();
   private forward = new THREE.Vector3();
 
@@ -920,13 +919,20 @@ export class BattleEffects {
    * air, spinning, and it crashes back down askew. Call after posing aim.
    */
   popTurret(id: number, turret: THREE.Object3D) {
-    const applied = this.turretOffset.get(id);
-    if (applied) turret.position.sub(applied);
-    const died = this.deathAt.get(id);
-    if (died === undefined) {
-      this.turretOffset.delete(id);
-      return;
+    // The applied pop lives on the turret itself, so a reset clock (a restart
+    // in the same scene) or a revived wreck still puts the turret back.
+    const popped = turret.userData.pop as
+      | { offset: THREE.Vector3; rotationX: number; rotationZ: number }
+      | undefined;
+    if (popped) {
+      turret.position.sub(popped.offset);
+      turret.rotation.x = popped.rotationX;
+      turret.rotation.z = popped.rotationZ;
+      delete turret.userData.pop;
     }
+    const died = this.deathAt.get(id);
+    if (died === undefined) return;
+    const rest = { rotationX: turret.rotation.x, rotationZ: turret.rotation.z };
     const t = Math.max(0, this.time - died);
     const flight = 0.95;
     const offset = new THREE.Vector3();
@@ -942,7 +948,7 @@ export class BattleEffects {
     }
     offset.y = Math.max(-0.08, offset.y);
     turret.position.add(offset);
-    this.turretOffset.set(id, offset);
+    turret.userData.pop = { offset, ...rest };
   }
 
   private decal(
@@ -1595,7 +1601,6 @@ export class BattleEffects {
     this.decals = [];
     this.deathAt.clear();
     this.wakes.clear();
-    this.turretOffset.clear();
     this.primed = false;
     this.firedAt = -100;
     this.delayed = [];
