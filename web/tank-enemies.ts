@@ -130,15 +130,26 @@ function intersection(a: number[], b: number[], c: Box, margin = 0) {
     ],
   );
 }
+const NAVIGATION_REACH = 24;
 /** Visibility graph around expanded cover corners: both crews can drive around solid cover. */
 export function nextCoverWaypoint(
   enemy: Pick<EnemyTarget, "x" | "z" | "width" | "depth">,
   tank: Pick<Vehicle, "x" | "z">,
-  cover: readonly Box[],
+  allCover: readonly Box[],
 ) {
   const start = [enemy.x, enemy.z],
     goal = [tank.x, tank.z];
   const radius = Math.hypot(enemy.width, enemy.depth) / 2 + 0.2;
+  // Plan round the cover near this leg only: a large field holds hundreds of
+  // hedgerow boxes and the graph grows with the cube of their number.
+  const reach = NAVIGATION_REACH + radius;
+  const cover = allCover.filter(
+    (c) =>
+      c.x + c.width / 2 > Math.min(start[0], goal[0]) - reach &&
+      c.x - c.width / 2 < Math.max(start[0], goal[0]) + reach &&
+      c.z + c.depth / 2 > Math.min(start[1], goal[1]) - reach &&
+      c.z - c.depth / 2 < Math.max(start[1], goal[1]) + reach,
+  );
   const clear = (a: number[], b: number[]) =>
     !cover.some(
       (c) =>
@@ -209,25 +220,40 @@ function moveEnemy(
 
 function stepDeployment(
   enemy: EnemyTarget,
-  deployment: NonNullable<OccupationEnemy["deployment"]>,
+  post: OccupationEnemy,
   cover: readonly Box[],
   dt: number,
   terrain?: TerrainHeightGrid,
 ) {
+  const deployment = post.deployment!;
   if (deployment.mode === "guard") {
-    enemy.phase = "guarding";
+    // A garrison that went out to fight drives back to its post.
+    if (Math.hypot(post.x - enemy.x, post.z - enemy.z) > 1.5) {
+      moveEnemy(enemy, post, cover, ENEMY_RULES.speed[enemy.kind] * dt, terrain);
+      enemy.phase = "patrolling";
+    } else enemy.phase = "guarding";
     return;
   }
   const points = deployment.points;
   let index = (enemy.patrolWaypoint ?? 0) % points.length;
-  if (Math.hypot(points[index].x - enemy.x, points[index].z - enemy.z) <= 0.35)
-    index = (index + 1) % points.length;
+  const arrived =
+    Math.hypot(points[index].x - enemy.x, points[index].z - enemy.z) <= 0.35;
+  if (arrived && deployment.mode === "reserve") {
+    // The counterattack holds the last point it was sent to.
+    if (index === points.length - 1) {
+      enemy.phase = "guarding";
+      return;
+    }
+    index++;
+  } else if (arrived) index = (index + 1) % points.length;
   enemy.patrolWaypoint = index;
   moveEnemy(
     enemy,
     points[index],
     cover,
-    ENEMY_RULES.speed[enemy.kind] * dt * 0.65,
+    ENEMY_RULES.speed[enemy.kind] *
+      dt *
+      (deployment.mode === "reserve" ? 1 : 0.65),
     terrain,
   );
   const swing = angle(enemy.yaw - enemy.turretYaw);
@@ -235,6 +261,22 @@ function stepDeployment(
     Math.sign(swing) *
     Math.min(Math.abs(swing), dt * ENEMY_RULES.turn[enemy.kind]);
   enemy.phase = "patrolling";
+}
+
+/** A guard's fight destination, held within `leash` metres of its post. */
+function leashed(
+  destination: { x: number; z: number } | undefined,
+  post: OccupationEnemy | undefined,
+) {
+  const leash =
+    post?.deployment?.mode === "guard" ? post.deployment.leash : undefined;
+  if (!destination || !post || leash === undefined) return destination;
+  const dx = destination.x - post.x,
+    dz = destination.z - post.z,
+    d = Math.hypot(dx, dz);
+  return d <= leash
+    ? destination
+    : { x: post.x + (dx / d) * leash, z: post.z + (dz / d) * leash };
 }
 
 /** Our tank as the enemy crews see it, with the bearing of our gun. */
@@ -250,6 +292,12 @@ export interface OpponentGun {
 }
 
 const T = ENEMY_RULES.tactics;
+/**
+ * Height-based sight past low walls, metres above the target's ground: the
+ * hull's centre (hidden ⇒ hull down), where the gunner then lays, and how far
+ * a round strays up or down from it.
+ */
+export const HULL_DOWN = { hull: 1.1, aim: 2.1, spread: 1.2 } as const;
 const LIMIT = 38;
 const clampField = (v: number) => Math.max(-LIMIT, Math.min(LIMIT, v));
 const bearing = (
@@ -396,8 +444,8 @@ export function stepEnemies(
       );
     };
     const playerBlocked = blockedTo(tank);
-    const deployment =
-      deployments?.[e.id - FIRST_OCCUPATION_ENEMY_ID]?.deployment;
+    const post = deployments?.[e.id - FIRST_OCCUPATION_ENEMY_ID];
+    const deployment = post?.deployment;
     const playerRange = Math.hypot(tank.x - e.x, tank.z - e.z);
     const visible =
       !hiddenBySmoke &&
@@ -424,7 +472,7 @@ export function stepEnemies(
       (distance >= ENEMY_RULES.fireRange ||
         (hiddenBySmoke ? !remembered : playerBlocked))
     ) {
-      stepDeployment(e, deployment, cover, dt, terrain);
+      stepDeployment(e, post!, cover, dt, terrain);
       continue;
     }
     // Lay the gun where a moving tank will be when the shell arrives.
@@ -511,6 +559,7 @@ export function stepEnemies(
           else if (blocked) destination = goal;
         } else if (distance > range || blocked) destination = goal;
       }
+      destination = leashed(destination, post);
       let moving = false;
       if (destination) {
         const point = nextCoverWaypoint(e, destination, cover);
@@ -561,8 +610,22 @@ export function stepEnemies(
       e.phase = "warning";
       e.tactic = undefined;
       e.fireAt = now + ENEMY_RULES.warning;
-      if (terrain)
-        e.fireSlope = (aimHeight(goal) - eye[1]) / Math.max(1, distance);
+      if (terrain) {
+        // Hull down behind a low wall, only the turret shows over it: the
+        // gunner lays on the turret and the round may clip the wall or sail
+        // over. Tall cover already hid us; this is the waist-high kind.
+        const ground = terrainHeightAt(terrain, goal.x, goal.z);
+        const hull = [goal.x, ground + HULL_DOWN.hull, goal.z];
+        const hullDown = cover.some(
+          (c) => intersection(eye, hull, c) !== undefined,
+        );
+        const height = hullDown
+          ? ground +
+            HULL_DOWN.aim +
+            Math.sin((b.shots + 1) * 78.233 + e.id * 3.7) * HULL_DOWN.spread
+          : aimHeight(goal);
+        e.fireSlope = (height - eye[1]) / Math.max(1, distance);
+      }
     }
     if (e.phase === "warning" && now >= e.fireAt) {
       // Fire down the tracked heading; no gunner is perfect.
