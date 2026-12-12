@@ -110,11 +110,15 @@ export class BattleSounds {
       const hp = this.enemyHp.get(t.id);
       if (hp !== undefined && hp > 0 && t.hp <= 0) {
         const p = place(t.x, t.z);
+        // A recorded blast, pitched down for a whole tank going up, when the
+        // crew has one (public/audio/manifest.json "explosion"); else synthesis.
         play("cook-off", p.at, {
+          prefer: "explosion",
           world: true,
           gain: p.gain * 1.2,
           pan: p.pan,
           lowpass: p.lowpass,
+          detune: -300,
         });
       }
       this.enemyFlash.set(t.id, t.flashUntil);
@@ -132,7 +136,14 @@ export class BattleSounds {
             ? "ap-impact"
             : "smoke-pop",
         p.at,
-        { world: true, gain: p.gain * 1.2, pan: p.pan, lowpass: p.lowpass },
+        {
+          world: true,
+          gain: p.gain * 1.2,
+          pan: p.pan,
+          lowpass: p.lowpass,
+          // A recorded shell burst replaces the synthesis once one is listed.
+          ...(impact.shell === "he" ? { prefer: "explosion" } : {}),
+        },
       );
     }
     if (this.impacts.size > 64)
