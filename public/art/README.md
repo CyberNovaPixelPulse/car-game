@@ -156,3 +156,40 @@ from Grab3D Farm Gate under CC0 1.0. [Tevy model catalog](https://tevy.dev/model
 “Oak Tree” by vinish.dev is used for the leaning wet-bank oak under
 CC BY 4.0. The Hill 192 adaptation adjusts the crown, trunk, scale and root
 placement and includes simplified levels of detail. [Original model](https://vinish.dev/free-3d-models/trees#oak-tree) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Unreal export and local play](../../docs/hill192-unreal.md)
+
+### Hill 192 cover
+
+`hill192/cover.glb` is generated, not hand-edited. `npm run art:cover` runs
+`tools/blender/build_hill192_cover.py` (Blender 5.x, or a Python with the bpy
+5.3 wheel via `PYTHON=...`; about 15 s, `-- --render DIR` adds review stills).
+It downloads and checks the SHA-256 of its inputs, listed in
+`tools/blender/sources/manifest.tsv`, and ships about 6.7 MB with 1K WebP
+textures (512 px for the plant and wood maps).
+
+- **Earth banks:** three 4 m segment variants and a tapering end with one shared
+  end profile, so any order tiles. At runtime (`web/hill192-cover.ts`) they are
+  bent along the rounded hedge polylines, laid on the terrain and merged per
+  48 m stretch. The world's own hazel, rowan, beech, aspen, birch and oak
+  prototypes are scattered along them (`web/hill192-cover-layout.ts`), scaled
+  so the hedge stands over its collision box (3.5–5 m), with thicket in the
+  corners of diagonal box staircases, ferns, nettles, grass and roots on the
+  bank faces.
+- **Drystone walls:** intact and broken coursed fieldstone with a cock-and-hen
+  coping, filling the 6 × 1.2 × 1.5 m collision box.
+- **Ruins:** the gutted stone farm and barn at A and the summit farmhouse at B,
+  roofless, with ragged wall-heads, charred lintels, fallen roof timbers and
+  rubble. Their outer faces stand on the collision box; only low rubble strays
+  up to about a metre outside.
+- **Wrecks** reuse `vehicles/*.glb`, darkened like a knocked-out tank and set a
+  few degrees off level.
+
+Poly Haven CC0-1.0 inputs (author per `manifest.tsv`):
+[Forest Leaves 02](https://polyhaven.com/a/forest_leaves_02) (bank soil),
+[Broken Wall](https://polyhaven.com/a/broken_wall) (ruin masonry),
+[Rock Boulder Dry](https://polyhaven.com/a/rock_boulder_dry) (fieldstone),
+[Rough Wood](https://polyhaven.com/a/rough_wood) (charred timber), and the
+scanned models [Fern 02](https://polyhaven.com/a/fern_02),
+[Nettle Plant](https://polyhaven.com/a/nettle_plant),
+[Root Cluster 01](https://polyhaven.com/a/root_cluster_01) and
+[Dead Tree Trunk](https://polyhaven.com/a/dead_tree_trunk), decimated.
+Weathering (moss, grime, soot) is vertex colour multiplied over the photos.

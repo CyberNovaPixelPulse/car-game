@@ -2,17 +2,24 @@ import * as THREE from "three";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import light from "./levels/hill192-light.json" with { type: "json" };
+import { masonryPlacements, type PlacementSet } from "./hill192-cover-layout";
 import {
-  HILL_192_COVER,
-  HILL_192_LEVEL,
-  HILL_192_TERRAIN,
-} from "./hill192-level";
+  buildBanks,
+  buildWrecks,
+  COVER_PROTOTYPES,
+  coverRange,
+  hedgeWorldPlanting,
+  worldPose,
+} from "./hill192-cover";
+import { HILL_192_LEVEL, HILL_192_TERRAIN } from "./hill192-level";
 import { disposeArt } from "./tank-art-materials";
 import { terrainHeightAt } from "./tank-terrain";
 import type { OccupationState } from "./tank-occupation";
+import type { SceneQuality } from "./tank-scene-quality";
 
 export const HILL_192_LIGHT = light;
 const ART = "/art/hill192/pasture-blend";
+const COVER = "/art/hill192/cover.glb";
 const CELL = 48;
 const TERRAIN_TILE = 63;
 
@@ -29,7 +36,7 @@ interface WorldLayout {
 }
 
 interface VisibleBatch {
-  object: THREE.InstancedMesh;
+  object: THREE.Mesh;
   near: number;
   far: number;
   shadow: boolean;
@@ -209,7 +216,100 @@ function rangeFor(name: string) {
   return 260;
 }
 
+type Cells = Map<string, Cell>;
+
+/** Cover draw distances per quality tier (multipliers). */
+interface CoverDetail {
+  /** Full-detail shrubs and undergrowth. */
+  near: number;
+  /** Light shrubs and trees. */
+  reach: number;
+}
+const COVER_DETAIL: Record<SceneQuality, CoverDetail> = {
+  low: { near: 0.5, reach: 0.6 },
+  medium: { near: 1, reach: 1 },
+  high: { near: 1.4, reach: 1.15 },
+};
+
+function cellAt(cells: Cells, x: number, z: number) {
+  const cx = Math.floor(x / CELL);
+  const cz = Math.floor(z / CELL);
+  const key = `${cx}:${cz}`;
+  let cell = cells.get(key);
+  if (!cell)
+    cells.set(
+      key,
+      (cell = { x: (cx + 0.5) * CELL, z: (cz + 0.5) * CELL, batches: [] }),
+    );
+  return { key, cell };
+}
+
+interface InstanceOptions {
+  near: number;
+  far: number;
+  material?: (mesh: THREE.Mesh) => THREE.Material | THREE.Material[];
+  /** Kept in view at every distance (terrain relief, water). */
+  always?: boolean;
+  shadow: boolean;
+  receiveShadow?: boolean;
+}
+
+/**
+ * Instance every mesh under `node` at `poses` (world.json 12-number poses),
+ * one InstancedMesh per culling cell, shown between `near` and `far`.
+ */
+function addInstances(
+  cells: Cells,
+  group: THREE.Group,
+  name: string,
+  node: THREE.Object3D,
+  poses: readonly number[][],
+  options: InstanceOptions,
+) {
+  const transform = new THREE.Matrix4();
+  const cellPlacements = new Map<string, number[][]>();
+  for (const pose of poses) {
+    const { key } = cellAt(cells, pose[9], pose[11]);
+    let list = cellPlacements.get(key);
+    if (!list) cellPlacements.set(key, (list = []));
+    list.push(pose);
+  }
+  node.updateMatrixWorld(true);
+  const inverse = new THREE.Matrix4();
+  node.traverse((mesh) => {
+    if (!(mesh instanceof THREE.Mesh)) return;
+    const material = options.material?.(mesh) ?? mesh.material;
+    // Mesh transform relative to the library root the poses were authored in.
+    const local = inverse.copy(mesh.matrixWorld);
+    for (const [key, list] of cellPlacements) {
+      const object = new THREE.InstancedMesh(
+        mesh.geometry,
+        material,
+        list.length,
+      );
+      object.name = name;
+      list.forEach((pose, index) =>
+        object.setMatrixAt(
+          index,
+          matrixFromUnreal(pose, transform).multiply(local),
+        ),
+      );
+      object.computeBoundingSphere();
+      object.receiveShadow = options.receiveShadow ?? true;
+      group.add(object);
+      if (options.always) continue;
+      cells.get(key)!.batches.push({
+        object,
+        near: options.near,
+        far: options.far,
+        shadow: options.shadow,
+      });
+    }
+  });
+}
+
 function putWorldObjects(
+  cells: Cells,
   group: THREE.Group,
   library: THREE.Group,
   layout: WorldLayout,
@@ -219,8 +319,6 @@ function putWorldObjects(
 ) {
   if (layout.sourceMap !== "/Game/Hill192PastureBlend/Hill192PastureBlend")
     throw new Error("192 高地的場景來源不符。");
-  const cells = new Map<string, Cell>();
-  const transform = new THREE.Matrix4();
   const lowGround = new THREE.MeshStandardMaterial({
     color: 0x7e8355,
     vertexColors: true,
@@ -251,22 +349,6 @@ function putWorldObjects(
     if (!prototype) throw new Error(`缺少 192 高地物件 ${name}。`);
     const isTerrain = part.ground;
     const waterSurface = name === "SM_WaterSurface";
-    const cellPlacements = new Map<string, number[][]>();
-    for (const pose of part.instances) {
-      const x = Math.floor(pose[9] / CELL);
-      const z = Math.floor(pose[11] / CELL);
-      const key = `${x}:${z}`;
-      if (!cells.has(key))
-        cells.set(key, {
-          x: (x + 0.5) * CELL,
-          z: (z + 0.5) * CELL,
-          batches: [],
-        });
-      let poses = cellPlacements.get(key);
-      if (!poses) cellPlacements.set(key, (poses = []));
-      poses.push(pose);
-    }
-
     const levels = part.far
       ? [
           { node: prototype, near: 0, far: 96 },
@@ -281,85 +363,101 @@ function putWorldObjects(
       if (!node) throw new Error(`缺少 192 高地遠景物件 ${name}。`);
       // Fine ground cover has a single useful visibility band.
       if (near >= far) continue;
-      node.traverse((mesh) => {
-        if (!(mesh instanceof THREE.Mesh)) return;
-        let material = mesh.material;
-        if (isTerrain) material = name.includes("Relief") ? horizon : ground;
-        else if (waterSurface) material = water;
-        else if (name.includes("Flint") || name === "SM_FieldEdgeStone")
-          material = stoneMaterial;
-        else if (name.startsWith("SM_Oak")) material = oldCanopy;
-        else if (/^SM_(RoadGrass|Stubble|Verge)$/.test(name))
-          material = lowGround;
-        for (const [key, poses] of cellPlacements) {
-          const object = new THREE.InstancedMesh(
-            mesh.geometry,
-            material,
-            poses.length,
-          );
-          object.name = name;
-          poses.forEach((pose, index) =>
-            object.setMatrixAt(
-              index,
-              matrixFromUnreal(pose, transform).multiply(mesh.matrixWorld),
-            ),
-          );
-          object.computeBoundingSphere();
-          object.receiveShadow = !waterSurface;
-          group.add(object);
-          if (isTerrain || waterSurface) continue;
-          cells.get(key)!.batches.push({
-            object,
-            near,
-            far,
-            shadow:
-              far > 96 && !name.includes("Leaves") && !name.includes("Masses"),
-          });
-        }
+      addInstances(cells, group, name, node, part.instances, {
+        near,
+        far,
+        always: isTerrain || waterSurface,
+        receiveShadow: !waterSurface,
+        shadow:
+          far > 96 && !name.includes("Leaves") && !name.includes("Masses"),
+        material: (mesh) => {
+          if (isTerrain) return name.includes("Relief") ? horizon : ground;
+          if (waterSurface) return water;
+          if (name.includes("Flint") || name === "SM_FieldEdgeStone")
+            return stoneMaterial;
+          if (name.startsWith("SM_Oak")) return oldCanopy;
+          if (/^SM_(RoadGrass|Stubble|Verge)$/.test(name)) return lowGround;
+          return mesh.material;
+        },
       });
     }
   }
-  return [...cells.values()];
 }
 
-function addCoverAndGoal(group: THREE.Group, stone: THREE.Texture) {
-  const masonry = new THREE.MeshStandardMaterial({
-    map: stone,
-    color: 0xc7bdab,
-    roughness: 1,
-  });
-  // Stand-ins until the art pass places models on the authored layout: the
-  // box is exactly what blocks hulls, sight and shells.
-  const tinted = (color: number) =>
-    new THREE.MeshStandardMaterial({ map: stone, color, roughness: 1 });
-  const byKind = {
-    hedge: tinted(0x4f6a35),
-    wall: masonry,
-    ruin: tinted(0x9d8f7d),
-    wreck: tinted(0x3a3632),
-  };
-  for (const cover of HILL_192_COVER) {
-    const wall = new THREE.Mesh(
-      new THREE.BoxGeometry(cover.width, cover.height, cover.depth),
-      byKind[cover.kind],
-    );
-    const positions = wall.geometry.getAttribute("position");
-    const normals = wall.geometry.getAttribute("normal");
-    const uv = wall.geometry.getAttribute("uv");
-    for (let i = 0; i < positions.count; i++) {
-      const x = positions.getX(i),
-        y = positions.getY(i),
-        z = positions.getZ(i);
-      uv.setXY(
-        i,
-        (Math.abs(normals.getX(i)) > 0.5 ? z : x) / 3,
-        (Math.abs(normals.getY(i)) > 0.5 ? z : y) / 3,
-      );
-    }
-    wall.position.set(cover.x, (cover.y ?? 0) + cover.height / 2, cover.z);
-    wall.castShadow = wall.receiveShadow = true;
-    group.add(wall);
+/**
+ * Hedge shrubs and trees from the world's own prototypes, with tighter
+ * distance bands than the scattered world copies: detailed close up, the
+ * light `_far` version beyond, undergrowth only near.
+ */
+function putHedgePlanting(
+  cells: Cells,
+  group: THREE.Group,
+  library: THREE.Group,
+  planting: PlacementSet,
+  detail: CoverDetail,
+) {
+  for (const [name, list] of Object.entries(planting)) {
+    const node = library.getObjectByName(name);
+    if (!node) throw new Error(`缺少 192 高地物件 ${name}。`);
+    const far = library.getObjectByName(name + "_far");
+    const low = /IvyToe|GrassShoulder|Laid|Regrowth/.test(name);
+    const reach = (low ? 100 : 210) * detail.reach;
+    const near = (low ? 30 : 42) * detail.near;
+    const poses = list.map(worldPose);
+    const bands = far
+      ? [
+          { node, near: 0, far: near },
+          { node: far, near, far: reach },
+        ]
+      : [{ node, near: 0, far: (low ? 50 : 150) * detail.reach }];
+    for (const band of bands)
+      addInstances(cells, group, name, band.node, poses, {
+        near: band.near,
+        far: band.far,
+        shadow: !low,
+      });
   }
+}
+
+/**
+ * The cover art: banks bent along the hedges, walls and ruins on their
+ * collision boxes, undergrowth. Hedge shrubs and trees were already merged
+ * into the world layout as extra world-prototype instances.
+ */
+function putCover(
+  cells: Cells,
+  group: THREE.Group,
+  cover: THREE.Group,
+  placements: PlacementSet,
+  detail: CoverDetail,
+) {
+  cover.updateMatrixWorld(true);
+  for (const name of COVER_PROTOTYPES)
+    if (!cover.getObjectByName(name))
+      throw new Error(`缺少 192 高地掩體 ${name}。`);
+  for (const mesh of buildBanks(cover)) {
+    const centre = mesh.geometry.boundingSphere!.center;
+    group.add(mesh);
+    cellAt(cells, centre.x, centre.z).cell.batches.push({
+      object: mesh,
+      near: 0,
+      far: 300,
+      shadow: false,
+    });
+  }
+  for (const [name, list] of Object.entries(placements)) {
+    const node = cover.getObjectByName(name);
+    if (!node) throw new Error(`缺少 192 高地掩體 ${name}。`);
+    const far = coverRange(name) * (coverRange(name) < 200 ? detail.near : 1);
+    addInstances(cells, group, name, node, list.map(worldPose), {
+      near: 0,
+      far,
+      shadow: far > 100,
+    });
+  }
+}
+
+function addGoalRings(group: THREE.Group) {
   // One ground ring per objective; only the current one is shown.
   const ring = ({ x, z, radius }: { x: number; z: number; radius: number }) => {
     const marks = Array.from({ length: 96 }, (_, i) => {
@@ -387,7 +485,9 @@ export function buildHill192(
   scene: THREE.Scene,
   signal: AbortSignal,
   manager: THREE.LoadingManager,
+  quality: SceneQuality = "medium",
 ) {
+  const detail = COVER_DETAIL[quality];
   const group = new THREE.Group();
   group.name = "Hill192PastureBlend";
   const textures: THREE.Texture[] = [];
@@ -397,7 +497,8 @@ export function buildHill192(
   let sun = HILL_192_LIGHT.sun;
   let lastX = Infinity;
   let lastZ = Infinity;
-  let rings: ReturnType<typeof addCoverAndGoal> | undefined;
+  let rings: ReturnType<typeof addGoalRings> | undefined;
+  let wrecks: ReturnType<typeof buildWrecks> | undefined;
   let stage: OccupationState["stage"];
   const showObjective = () => {
     if (!rings) return;
@@ -406,6 +507,8 @@ export function buildHill192(
     rings.final.visible = !checkpoint;
   };
   const release = () => {
+    wrecks?.dispose();
+    wrecks = undefined;
     group.removeFromParent();
     disposeArt([...roots], { materials, textures });
     roots.clear();
@@ -449,6 +552,11 @@ export function buildHill192(
         throw new Error(`192 高地的場景資料無法下載（${response.status}）。`);
       return response.json() as Promise<WorldLayout>;
     }),
+    new GLTFLoader().loadAsync(COVER).then(({ scene: cover }) => {
+      if (signal.aborted) disposeArt(cover);
+      else roots.add(cover);
+      return cover;
+    }),
   ])
     .then(
       ([
@@ -462,6 +570,7 @@ export function buildHill192(
         stonePhoto,
         library,
         layout,
+        cover,
       ]) => {
         if (signal.aborted) return false;
         const ground = pastureMaterial({
@@ -491,7 +600,17 @@ export function buildHill192(
             group.add(tile);
           }
         }
-        cells = putWorldObjects(
+        // Hedge shrubs and trees are extra instances of the world's own
+        // hazel, rowan and oak; the undergrowth comes from cover.glb.
+        const coverSet: PlacementSet = masonryPlacements();
+        const hedgeSet: PlacementSet = {};
+        for (const [name, list] of Object.entries(hedgeWorldPlanting(library)))
+          ((name.startsWith("SM_") ? hedgeSet : coverSet)[name] ??= []).push(
+            ...list,
+          );
+        const cellMap: Cells = new Map();
+        putWorldObjects(
+          cellMap,
           group,
           library,
           layout,
@@ -499,7 +618,12 @@ export function buildHill192(
           horizon,
           stonePhoto,
         );
-        rings = addCoverAndGoal(group, stonePhoto);
+        putHedgePlanting(cellMap, group, library, hedgeSet, detail);
+        putCover(cellMap, group, cover, coverSet, detail);
+        cells = [...cellMap.values()];
+        wrecks = buildWrecks(manager);
+        scene.add(wrecks.group);
+        rings = addGoalRings(group);
         showObjective();
         sun = layout.sun;
         lastX = Infinity;
@@ -526,6 +650,7 @@ export function buildHill192(
       if (Math.hypot(lastX - x, lastZ - z) < 5) return;
       lastX = x;
       lastZ = z;
+      wrecks?.update(x, z);
       for (const cell of cells) {
         const distance = Math.hypot(cell.x - x, cell.z - z);
         for (const { object, near, far, shadow } of cell.batches) {

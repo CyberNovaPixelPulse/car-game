@@ -229,11 +229,18 @@ export class TankScene {
       const light = hill ? HILL_192_LIGHT : BOCAGE_LIGHT;
       this.wideField = {
         name: hill ? "192 高地" : "樹籬村莊",
-        art: (hill ? buildHill192 : buildBocage)(
-          this.scene,
-          this.environment.signal,
-          this.assets.manager,
-        ),
+        art: hill
+          ? buildHill192(
+              this.scene,
+              this.environment.signal,
+              this.assets.manager,
+              this.quality,
+            )
+          : buildBocage(
+              this.scene,
+              this.environment.signal,
+              this.assets.manager,
+            ),
         sun: light.sun,
       };
       this.scene.fog = hill
