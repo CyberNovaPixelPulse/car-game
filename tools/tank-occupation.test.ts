@@ -45,7 +45,12 @@ test("an occupation can be won with normal solo controls and restarted", () => {
     return runtime.frame(now).view;
   };
   runtime.startPractice(1000, "driver", HILL_192_LEVEL);
-  assert.equal(frame(0).weapon.targets.length, HILL_192_LEVEL.enemies.length);
+  // The counterattack stays off the field until A falls.
+  assert.equal(
+    frame(0).weapon.targets.length,
+    HILL_192_LEVEL.enemies.filter((e) => e.deployment?.mode !== "reserve")
+      .length,
+  );
   assert.equal(frame(0).occupation?.phase, "approach");
 
   runtime.startPractice(1000, "driver", fixture);
@@ -286,7 +291,15 @@ test("Hill 192 is taken in two stages: A at the farm crossroads, then B on the s
   assert.equal(HILL_192_LEVEL.captureSeconds, 15);
 
   const core = new TankCore((slot) => roles[slot]);
-  core.start({ ...start, occupation: HILL_192_LEVEL });
+  // Parked on A with the garrison away, to read the objective flow alone.
+  core.start({
+    ...start,
+    occupation: {
+      ...HILL_192_LEVEL,
+      spawn: { x: -110, z: -75, yaw: Math.PI },
+      enemies: [],
+    },
+  });
   core.input(0, 0);
   const objective = () => occupationObjective(core.view().occupation!);
   assert.equal(objective().name, "A 點・南側農莊路口");

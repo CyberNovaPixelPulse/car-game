@@ -2,7 +2,11 @@ import * as THREE from "three";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import light from "./levels/hill192-light.json" with { type: "json" };
-import { HILL_192_LEVEL, HILL_192_TERRAIN } from "./hill192-level";
+import {
+  HILL_192_COVER,
+  HILL_192_LEVEL,
+  HILL_192_TERRAIN,
+} from "./hill192-level";
 import { disposeArt } from "./tank-art-materials";
 import { terrainHeightAt } from "./tank-terrain";
 import type { OccupationState } from "./tank-occupation";
@@ -324,10 +328,20 @@ function addCoverAndGoal(group: THREE.Group, stone: THREE.Texture) {
     color: 0xc7bdab,
     roughness: 1,
   });
-  for (const cover of HILL_192_LEVEL.battlefield.cover) {
+  // Stand-ins until the art pass places models on the authored layout: the
+  // box is exactly what blocks hulls, sight and shells.
+  const tinted = (color: number) =>
+    new THREE.MeshStandardMaterial({ map: stone, color, roughness: 1 });
+  const byKind = {
+    hedge: tinted(0x4f6a35),
+    wall: masonry,
+    ruin: tinted(0x9d8f7d),
+    wreck: tinted(0x3a3632),
+  };
+  for (const cover of HILL_192_COVER) {
     const wall = new THREE.Mesh(
       new THREE.BoxGeometry(cover.width, cover.height, cover.depth),
-      masonry,
+      byKind[cover.kind],
     );
     const positions = wall.geometry.getAttribute("position");
     const normals = wall.geometry.getAttribute("normal");
