@@ -1,7 +1,11 @@
 import { BATTLEFIELD, type TankState } from "./tank-core";
 import type { OccupationLevel } from "./tank-occupation";
 import { cannonWorldPose } from "./tank-world-pose";
-import { occupationMap, type OccupationMap } from "./occupation-maps";
+import {
+  occupationMap,
+  occupationObjective,
+  type OccupationMap,
+} from "./occupation-maps";
 import { terrainHeightAt, type TerrainHeightGrid } from "./tank-terrain";
 import { TEAM_INTEL_SECONDS } from "./tank-settings";
 
@@ -16,7 +20,9 @@ export function mountBattleNavigation(
   const terrain = battlefield?.terrain;
   const symbolScale = limit / BATTLEFIELD.limit;
   const scale = symbolScale === 1 ? "" : ` scale(${symbolScale})`;
-  const zone = occupation?.zone;
+  // Only the objective the crew is working on is marked; its position follows
+  // the occupation state, so a later objective stays hidden until it opens.
+  const zone = occupation?.checkpoint ?? occupation?.zone;
   navigation.innerHTML = `<div class="navigation-heading"><strong>戰場導航</strong><span><svg aria-hidden="true" viewBox="0 0 10 14"><path d="M5 13V2M1 6l4-4 4 4"/></svg>北</span></div>
     <svg class="navigation-map" role="img" aria-label="北方固定朝上的戰場導航" viewBox="${-limit} ${-limit} ${limit * 2} ${limit * 2}">
       <g aria-label="地形示意">
@@ -38,7 +44,7 @@ export function mountBattleNavigation(
             `<rect x="${cover.x - cover.width / 2}" y="${cover.z - cover.depth / 2}" width="${cover.width}" height="${cover.depth}"/>`,
         )
         .join("")}</g>
-      ${zone ? `<circle class="navigation-occupation" cx="${zone.x}" cy="${zone.z}" r="${zone.radius}"><title>${occupation ? occupationMap(occupation.id).place : ""}占領區</title></circle>` : ""}
+      ${zone ? `<circle class="navigation-occupation" cx="${zone.x}" cy="${zone.z}" r="${zone.radius}"><title>${occupation ? (occupationMap(occupation.id).objectives?.checkpoint ?? occupationMap(occupation.id).place) : ""}占領區</title></circle>` : ""}
       <g class="navigation-player" aria-label="己方位置" transform="translate(0 0)">
         <path class="navigation-hull" aria-label="己方車頭" d="M0 -3.8L2.7 3L0 1.7L-2.7 3Z" transform="rotate(0)${scale}"/>
         <path class="navigation-gun" aria-label="主炮方向" d="M0 0V-9" transform="rotate(0)${scale}"/>
@@ -49,9 +55,25 @@ export function mountBattleNavigation(
   const hull = player.querySelector(".navigation-hull")!;
   const gun = player.querySelector(".navigation-gun")!;
   const contacts = navigation.querySelector(".navigation-contacts")!;
+  const objective = navigation.querySelector(".navigation-occupation");
+  const objectiveTitle = objective?.querySelector("title");
+  let objectiveKey = "";
 
   /** SVG's positive rotation is clockwise; world -z is north (SVG's top). */
-  return (state: Pick<TankState, "tank" | "turret" | "intel" | "time">) => {
+  return (
+    state: Pick<TankState, "tank" | "turret" | "intel" | "time" | "occupation">,
+  ) => {
+    if (objective && state.occupation) {
+      const { x, z, radius, name } = occupationObjective(state.occupation);
+      const key = `${x} ${z} ${radius} ${name}`;
+      if (key !== objectiveKey) {
+        objectiveKey = key;
+        objective.setAttribute("cx", String(x));
+        objective.setAttribute("cy", String(z));
+        objective.setAttribute("r", String(radius));
+        objectiveTitle!.textContent = `${name}占領區`;
+      }
+    }
     const degrees = (yaw: number) => (((yaw * 180) / Math.PI) % 360).toFixed(1);
     player.setAttribute(
       "transform",

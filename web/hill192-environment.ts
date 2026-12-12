@@ -5,6 +5,7 @@ import light from "./levels/hill192-light.json" with { type: "json" };
 import { HILL_192_LEVEL, HILL_192_TERRAIN } from "./hill192-level";
 import { disposeArt } from "./tank-art-materials";
 import { terrainHeightAt } from "./tank-terrain";
+import type { OccupationState } from "./tank-occupation";
 
 export const HILL_192_LIGHT = light;
 const ART = "/art/hill192/pasture-blend";
@@ -345,23 +346,27 @@ function addCoverAndGoal(group: THREE.Group, stone: THREE.Texture) {
     wall.castShadow = wall.receiveShadow = true;
     group.add(wall);
   }
-  const { x, z, radius } = HILL_192_LEVEL.zone;
-  const marks = Array.from({ length: 96 }, (_, i) => {
-    const angle = (i * Math.PI) / 48;
-    const east = x + Math.cos(angle) * radius;
-    const south = z + Math.sin(angle) * radius;
-    return new THREE.Vector3(
-      east,
-      terrainHeightAt(HILL_192_TERRAIN, east, south) + 0.15,
-      south,
-    );
-  });
-  group.add(
-    new THREE.LineLoop(
+  // One ground ring per objective; only the current one is shown.
+  const ring = ({ x, z, radius }: { x: number; z: number; radius: number }) => {
+    const marks = Array.from({ length: 96 }, (_, i) => {
+      const angle = (i * Math.PI) / 48;
+      const east = x + Math.cos(angle) * radius;
+      const south = z + Math.sin(angle) * radius;
+      return new THREE.Vector3(
+        east,
+        terrainHeightAt(HILL_192_TERRAIN, east, south) + 0.15,
+        south,
+      );
+    });
+    const loop = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints(marks),
       new THREE.LineBasicMaterial({ color: 0xe7c574 }),
-    ),
-  );
+    );
+    group.add(loop);
+    return loop;
+  };
+  const { checkpoint, zone } = HILL_192_LEVEL;
+  return { checkpoint: checkpoint && ring(checkpoint), final: ring(zone) };
 }
 
 export function buildHill192(
@@ -378,6 +383,14 @@ export function buildHill192(
   let sun = HILL_192_LIGHT.sun;
   let lastX = Infinity;
   let lastZ = Infinity;
+  let rings: ReturnType<typeof addCoverAndGoal> | undefined;
+  let stage: OccupationState["stage"];
+  const showObjective = () => {
+    if (!rings) return;
+    const checkpoint = !!rings.checkpoint && stage !== "final";
+    if (rings.checkpoint) rings.checkpoint.visible = checkpoint;
+    rings.final.visible = !checkpoint;
+  };
   const release = () => {
     group.removeFromParent();
     disposeArt([...roots], { materials, textures });
@@ -472,7 +485,8 @@ export function buildHill192(
           horizon,
           stonePhoto,
         );
-        addCoverAndGoal(group, stonePhoto);
+        rings = addCoverAndGoal(group, stonePhoto);
+        showObjective();
         sun = layout.sun;
         lastX = Infinity;
         scene.add(group);
@@ -490,7 +504,11 @@ export function buildHill192(
     get sun() {
       return sun;
     },
-    update(x: number, z: number) {
+    update(x: number, z: number, objective?: OccupationState["stage"]) {
+      if (objective !== stage) {
+        stage = objective;
+        showObjective();
+      }
       if (Math.hypot(lastX - x, lastZ - z) < 5) return;
       lastX = x;
       lastZ = z;

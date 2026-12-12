@@ -10,6 +10,11 @@ import {
   HILL_192_LEVEL,
   TankCore,
 } from "../web/tank-core";
+import { BOCAGE_LEVEL } from "../web/bocage-level";
+import {
+  occupationObjective,
+  occupationStatusText,
+} from "../web/occupation-maps";
 import type { OccupationLevel } from "../web/tank-occupation";
 import { FIRE } from "../web/tank-weapons";
 
@@ -122,8 +127,11 @@ test("a parked occupation driver can hand over the tank and aim before directing
     now += seconds * 1000;
     return runtime.frame(now).view;
   };
+  // Park inside the zone but well off its centre, so the AI driver still has
+  // somewhere to go once directed to move.
   const level = {
     ...fixture,
+    zone: { x: 8, z: -9, radius: 9 },
     enemies: [{ kind: "panzer", x: 30, z: -31, readyAfter: 100 }],
   } satisfies OccupationLevel;
   runtime.startPractice(1000, "driver", level);
@@ -240,4 +248,119 @@ test("defeat and restart coexist with the original free practice", () => {
   assert.equal(core.view().occupation, undefined);
   assert.equal(core.view().battle.wave, 1);
   assert.equal(core.view().weapon.targets.length, 2);
+});
+
+// A small two-objective fixture: checkpoint west-south, final objective east.
+const twoStage: OccupationLevel = {
+  ...fixture,
+  spawn: { x: 0, z: 0, yaw: 0 },
+  checkpoint: { x: -28, z: 20, radius: 6, captureSeconds: 3 },
+  zone: { x: 25, z: 30, radius: 6 },
+  captureSeconds: 3,
+  enemies: [],
+};
+
+test("a two-objective level only counts the final zone once the checkpoint holds", () => {
+  const core = startOccupation({
+    ...twoStage,
+    spawn: { x: 25, z: 30, yaw: 0 },
+  });
+  core.step(5);
+  const occupation = core.view().occupation!;
+  // Standing in the final zone does nothing before the checkpoint is secured.
+  assert.equal(occupation.stage, "checkpoint");
+  assert.equal(occupation.progress, 0);
+  assert.equal(occupation.phase, "approach");
+  assert.deepEqual(core.objective, twoStage.checkpoint);
+  assert.equal(core.view().battle.won, false);
+});
+
+test("Hill 192 is taken in two stages: A at the farm crossroads, then B on the summit", () => {
+  assert.deepEqual(HILL_192_LEVEL.checkpoint, {
+    x: -110,
+    z: -75,
+    radius: 18,
+    captureSeconds: 10,
+  });
+  assert.deepEqual(HILL_192_LEVEL.zone, { x: -110, z: 95, radius: 18 });
+  assert.equal(HILL_192_LEVEL.captureSeconds, 15);
+
+  const core = new TankCore((slot) => roles[slot]);
+  core.start({ ...start, occupation: HILL_192_LEVEL });
+  core.input(0, 0);
+  const objective = () => occupationObjective(core.view().occupation!);
+  assert.equal(objective().name, "A 點・南側農莊路口");
+  assert.deepEqual(
+    [objective().x, objective().z, objective().radius],
+    [-110, -75, 18],
+  );
+  core.step(5);
+  assert.equal(
+    occupationStatusText(core.view().occupation!, false),
+    "A 點・南側農莊路口・占領中 50%",
+  );
+  core.step(5.5);
+  const occupation = core.view().occupation!;
+  assert.equal(occupation.stage, "final");
+  assert.equal(occupation.progress, 0);
+  assert.equal(objective().name, "B 點・192 高地頂");
+  assert.deepEqual(
+    [objective().x, objective().z, objective().radius],
+    [-110, 95, 18],
+  );
+  assert.equal(
+    occupationStatusText(occupation, false),
+    "B 點・192 高地頂・前往占領區 0%",
+  );
+  assert.equal(
+    occupationStatusText(occupation, true),
+    "B 點・192 高地頂・占領失敗 0%",
+  );
+  // Leaving A behind never loses it.
+  core.input(0, DRIVE.forward);
+  core.step(6);
+  assert.equal(core.view().occupation!.stage, "final");
+});
+
+test("single-zone levels keep their place name in the status bar", () => {
+  const core = startOccupation(BOCAGE_LEVEL);
+  const occupation = core.view().occupation!;
+  assert.equal(occupation.stage, undefined);
+  assert.equal(occupationObjective(occupation).name, "樹籬村莊十字路口");
+  assert.deepEqual(
+    [occupationObjective(occupation).x, occupationObjective(occupation).z],
+    [BOCAGE_LEVEL.zone.x, BOCAGE_LEVEL.zone.z],
+  );
+  occupation.progress = 0.4;
+  occupation.phase = "capturing";
+  assert.equal(
+    occupationStatusText(occupation, false),
+    "樹籬村莊十字路口・占領中 40%",
+  );
+});
+
+test("with no enemy in sight the occupation AI driver heads for the current objective", () => {
+  let now = 0;
+  const runtime = new GameRuntime(new Session(), () => now);
+  const frame = (seconds: number) => {
+    for (let i = 0; i < seconds * 10; i++) {
+      now += 100;
+      runtime.frame(now);
+    }
+    return runtime.presentation.view();
+  };
+  runtime.startPractice(1000, "gunner", twoStage);
+  const first = frame(4);
+  assert.notEqual(runtime.practice?.driverStatus, "等待交戰・停車");
+  assert.ok(Math.hypot(first.tank.x, first.tank.z) > 0.1, "the tank moves off");
+  let state = first;
+  for (let i = 0; i < 60 && state.occupation?.stage !== "final"; i++)
+    state = frame(1);
+  assert.equal(state.occupation?.stage, "final");
+  for (let i = 0; i < 60 && !state.battle.won; i++) state = frame(1);
+  assert.equal(state.battle.won, true);
+  assert.ok(
+    Math.hypot(state.tank.x - twoStage.zone.x, state.tank.z - twoStage.zone.z) <
+      twoStage.zone.radius,
+  );
 });

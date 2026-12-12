@@ -22,6 +22,14 @@ function solo(role: CrewRole) {
       now += seconds * 1000;
       return runtime.frame(now).view;
     },
+    /** Hold checkpoint A (the spawn) until the summit objective opens. */
+    secureCheckpoint() {
+      now += (level.checkpoint!.captureSeconds + 0.5) * 1000;
+      const view = runtime.frame(now).view;
+      assert.equal(view.occupation?.stage, "final");
+      assert.equal(view.occupation?.progress, 0);
+      return view;
+    },
   };
 }
 
@@ -123,12 +131,14 @@ test("an actual nearby Hill 192 stone building stops sight and cannon fire", () 
 
 test("solo players can capture without a charge, or pass the point and be defeated by the guarding group", () => {
   const capture = solo("driver");
+  capture.secureCheckpoint();
   capture.runtime.setInput(DRIVE.forward);
   capture.step(29);
   capture.runtime.setInput(0);
   assert.equal(capture.step(15).battle.won, true);
 
   const expose = solo("driver");
+  expose.secureCheckpoint();
   expose.runtime.setInput(DRIVE.forward);
   expose.step(35);
   expose.runtime.setInput(0);
@@ -144,8 +154,9 @@ test("solo players can capture without a charge, or pass the point and be defeat
 });
 
 test("the production southern approach lures a guard into a live capture and crew fire resumes it", () => {
-  const { runtime, step } = solo("driver");
+  const { runtime, step, secureCheckpoint } = solo("driver");
   runtime.setViewAspect(16 / 9);
+  secureCheckpoint();
 
   runtime.setInput(DRIVE.forward);
   step(33);

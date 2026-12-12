@@ -4,7 +4,7 @@ import { ENEMY_LABELS } from "./tank-enemies";
 import { attachFullscreenControl } from "./tank-fullscreen";
 import type { EnemyContact } from "./tank-intel";
 import { mountBattleNavigation } from "./tank-navigation";
-import { occupationMap } from "./occupation-maps";
+import { occupationStatusText } from "./occupation-maps";
 import {
   mountPracticeControls,
   type PracticeControls,
@@ -272,17 +272,8 @@ function bindBattleHud(
   return (state: TankState, practice: boolean) => {
     const { tank, turret, battle, occupation } = state;
     if (occupation) {
-      const phaseLabels = {
-        approach: "前往占領區",
-        capturing: "占領中",
-        contested: "爭奪中",
-        retreating: "撤出・進度倒退",
-        secured: "已占領",
-      };
       wave.dataset.occupationPhase = occupation.phase;
-      const percent = Math.floor(occupation.progress * 100);
-      const status = battle.failed ? "占領失敗" : phaseLabels[occupation.phase];
-      wave.textContent = `${occupationMap(occupation.levelId).place}・${status} ${percent}%`;
+      wave.textContent = occupationStatusText(occupation, battle.failed);
     } else if (practice) wave.textContent = "單人練習・一位真人與兩位 AI";
     else {
       const living = state.intel.contacts.filter((enemy) => enemy.hp > 0);

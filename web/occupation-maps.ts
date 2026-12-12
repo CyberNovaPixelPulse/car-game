@@ -8,7 +8,12 @@ import {
   HILL_192_LEVEL,
   HILL_192_ROADS,
 } from "./hill192-level";
-import type { OccupationLevel, OccupationLevelId } from "./tank-occupation";
+import {
+  currentObjective,
+  type OccupationLevel,
+  type OccupationLevelId,
+  type OccupationState,
+} from "./tank-occupation";
 
 type MapPoint = readonly [x: number, z: number];
 
@@ -20,6 +25,8 @@ export interface OccupationMap {
   /** Menu button and preparation heading. */
   readonly title: string;
   readonly briefing: string;
+  /** Names of the two objectives on a level with a checkpoint. */
+  readonly objectives?: { readonly checkpoint: string; readonly final: string };
   readonly roads: readonly {
     readonly width: number;
     readonly points: readonly MapPoint[];
@@ -38,7 +45,9 @@ export const OCCUPATION_MAPS: readonly OccupationMap[] = [
     level: HILL_192_LEVEL,
     place: "192 高地",
     title: "192 高地占領戰",
-    briefing: "前往小地圖上標記的占領區，守住高地直到進度完成。",
+    briefing:
+      "先奪下小地圖上標記的 A 點南側農莊路口，再攻上 B 點 192 高地頂，守住直到進度完成。",
+    objectives: { checkpoint: "A 點・南側農莊路口", final: "B 點・192 高地頂" },
     roads: HILL_192_ROADS,
     fields: HILL_192_FIELDS,
   },
@@ -55,4 +64,36 @@ export const OCCUPATION_MAPS: readonly OccupationMap[] = [
 
 export function occupationMap(id: OccupationLevelId) {
   return OCCUPATION_MAPS.find((map) => map.level.id === id)!;
+}
+
+/** The zone the crew works on now, with the name the HUD shows for it. */
+export function occupationObjective(
+  occupation: Pick<OccupationState, "levelId" | "stage">,
+) {
+  const map = occupationMap(occupation.levelId);
+  const zone = currentObjective(occupation, map.level);
+  const name = !map.objectives
+    ? map.place
+    : occupation.stage === "checkpoint"
+      ? map.objectives.checkpoint
+      : map.objectives.final;
+  return { ...zone, name };
+}
+
+const PHASE_LABELS: Record<OccupationState["phase"], string> = {
+  approach: "前往占領區",
+  capturing: "占領中",
+  contested: "爭奪中",
+  retreating: "撤出・進度倒退",
+  secured: "已占領",
+};
+
+/** Status-bar line: current objective, phase and percent. */
+export function occupationStatusText(
+  occupation: OccupationState,
+  failed: boolean,
+) {
+  const status = failed ? "占領失敗" : PHASE_LABELS[occupation.phase];
+  const percent = Math.floor(occupation.progress * 100);
+  return `${occupationObjective(occupation).name}・${status} ${percent}%`;
 }

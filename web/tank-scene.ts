@@ -388,7 +388,7 @@ export class TankScene {
         t.z + south * 68,
       );
       this.sun.target.position.set(t.x, height, t.z);
-      this.wideField.art.update(t.x, t.z);
+      this.wideField.art.update(t.x, t.z, state.occupation?.stage);
     }
     this.mount.position.copy(this.camera.position);
     this.mount.quaternion.copy(this.camera.quaternion);

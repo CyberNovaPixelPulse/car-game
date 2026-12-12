@@ -192,8 +192,10 @@ export const HILL_192_LEVEL: OccupationLevel = {
     cover: hill192Cover(HILL_192_TERRAIN),
   },
   spawn: { x: -110, z: -75, yaw: Math.PI },
+  // A: the farm crossroads south of the hill. B, the summit, opens once A holds.
+  checkpoint: { x: -110, z: -75, radius: 18, captureSeconds: 10 },
   zone: { x: -110, z: 95, radius: 18 },
-  captureSeconds: 12,
+  captureSeconds: 15,
   decayPerSecond: 0.12,
   enemies: [
     { kind: "panzer", x: -110, z: 125, yaw: 0, deployment: { mode: "guard" } },

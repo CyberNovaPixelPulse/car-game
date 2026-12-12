@@ -167,6 +167,8 @@ export const PRACTICE_RULES = {
   observerAspect: 16 / 9,
   driverStopDistance: 10,
   searchArrival: 2,
+  /** The occupation driver parks within this fraction of the objective radius. */
+  objectiveHold: 0.4,
   steeringDamping: 0.25,
   steeringTolerance: 0.06,
   driveAlignment: 0.2,
