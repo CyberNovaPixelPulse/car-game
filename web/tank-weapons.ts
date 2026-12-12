@@ -364,18 +364,21 @@ export function fireWeapon(
     pitch,
     hullYaw = yaw,
     hullPitch,
+    hullRoll,
     turretYaw,
     turretPitch,
   } = pose;
   w.lastShotPose = { x, z, yaw, pitch, hullYaw, y: pose.y };
   if (hullPitch !== undefined)
     Object.assign(w.lastShotPose, { hullPitch, turretYaw, turretPitch });
+  if (hullRoll !== undefined) w.lastShotPose.hullRoll = hullRoll;
   const pivot = cannonPivot({
     x,
     y: pose.y,
     z,
     yaw: hullYaw,
     pitch: hullPitch,
+    roll: hullRoll,
   });
   w.flashUntil = now + FIRING_FEEDBACK.cannon;
   const speed = BALLISTICS.speed[w.chamberShell!];
@@ -626,6 +629,8 @@ export function validWeapon(w: WeaponState | undefined): w is WeaponState {
           (Number.isFinite(w.lastShotPose.hullPitch) &&
             Number.isFinite(w.lastShotPose.turretYaw) &&
             Number.isFinite(w.lastShotPose.turretPitch))) &&
+        (w.lastShotPose.hullRoll === undefined ||
+          Number.isFinite(w.lastShotPose.hullRoll)) &&
         [
           w.lastShotPose.x,
           w.lastShotPose.z,

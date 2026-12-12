@@ -5,6 +5,8 @@ export interface HullPose {
   yaw: number;
   /** Forward track climbs when pitch is positive. Absent on the flat field. */
   pitch?: number;
+  /** Right track stands higher when roll is positive. Absent on the flat field. */
+  roll?: number;
 }
 
 export interface TurretAim {
@@ -18,11 +20,16 @@ export interface CannonPose extends TurretAim {
   z: number;
   hullYaw: number;
   hullPitch?: number;
+  hullRoll?: number;
   turretYaw?: number;
   turretPitch?: number;
 }
 
-/** Transform a fixture from hull-local right/up/forward to the battlefield. */
+/**
+ * Transform a fixture from hull-local right/up/forward to the battlefield:
+ * roll about the hull's length, then pitch about its width, then yaw. The
+ * same order as the rendered model's "YXZ" rotation.
+ */
 export function hullPoint(
   hull: HullPose,
   right: number,
@@ -30,11 +37,40 @@ export function hullPoint(
   forward: number,
 ) {
   const pitch = hull.pitch ?? 0;
-  const hullForward = Math.cos(pitch) * forward - Math.sin(pitch) * up;
+  const roll = hull.roll ?? 0;
+  const rolledRight = Math.cos(roll) * right - Math.sin(roll) * up;
+  const rolledUp = Math.sin(roll) * right + Math.cos(roll) * up;
+  const hullForward = Math.cos(pitch) * forward - Math.sin(pitch) * rolledUp;
   return {
-    x: hull.x + Math.cos(hull.yaw) * right + Math.sin(hull.yaw) * hullForward,
-    y: (hull.y ?? 0) + Math.cos(pitch) * up + Math.sin(pitch) * forward,
-    z: hull.z + Math.sin(hull.yaw) * right - Math.cos(hull.yaw) * hullForward,
+    x:
+      hull.x +
+      Math.cos(hull.yaw) * rolledRight +
+      Math.sin(hull.yaw) * hullForward,
+    y: (hull.y ?? 0) + Math.cos(pitch) * rolledUp + Math.sin(pitch) * forward,
+    z:
+      hull.z +
+      Math.sin(hull.yaw) * rolledRight -
+      Math.cos(hull.yaw) * hullForward,
+  };
+}
+
+/** A hull-local direction (right/up/forward) as a battlefield yaw and pitch. */
+export function hullDirection(
+  hull: HullPose,
+  right: number,
+  up: number,
+  forward: number,
+) {
+  const pitch = hull.pitch ?? 0;
+  const roll = hull.roll ?? 0;
+  const rolledRight = Math.cos(roll) * right - Math.sin(roll) * up;
+  const rolledUp = Math.sin(roll) * right + Math.cos(roll) * up;
+  const tiltedForward =
+    Math.cos(pitch) * forward - Math.sin(pitch) * rolledUp;
+  const tiltedUp = Math.cos(pitch) * rolledUp + Math.sin(pitch) * forward;
+  return {
+    yaw: hull.yaw + Math.atan2(rolledRight, tiltedForward),
+    pitch: Math.atan2(tiltedUp, Math.hypot(rolledRight, tiltedForward)),
   };
 }
 
@@ -45,7 +81,8 @@ export function cannonPivot(hull: HullPose) {
 }
 
 /** Compose the actual hull and turret axes. A traversed gun follows the same
- * tilted turret ring, so a sideways gun does not inherit the whole hull pitch. */
+ * tilted turret ring, so a sideways gun takes the hull's roll as its
+ * elevation rather than the whole hull pitch. */
 export function cannonWorldPose(hull: HullPose, aim: TurretAim): CannonPose {
   const pose: CannonPose = {
     x: hull.x,
@@ -55,19 +92,20 @@ export function cannonWorldPose(hull: HullPose, aim: TurretAim): CannonPose {
     yaw: hull.yaw + aim.yaw,
     pitch: aim.pitch,
   };
-  if (hull.pitch === undefined) return pose;
-  pose.hullPitch = hull.pitch;
+  if (hull.pitch === undefined && hull.roll === undefined) return pose;
+  pose.hullPitch = hull.pitch ?? 0;
+  if (hull.roll !== undefined) pose.hullRoll = hull.roll;
   pose.turretYaw = aim.yaw;
   pose.turretPitch = aim.pitch;
-  if (hull.pitch === 0) return pose;
+  if (!hull.pitch && !hull.roll) return pose;
 
-  const right = Math.sin(aim.yaw) * Math.cos(aim.pitch);
-  const forward = Math.cos(aim.yaw) * Math.cos(aim.pitch);
-  const up = Math.sin(aim.pitch);
-  const tiltedForward =
-    Math.cos(hull.pitch) * forward - Math.sin(hull.pitch) * up;
-  const tiltedUp = Math.cos(hull.pitch) * up + Math.sin(hull.pitch) * forward;
-  pose.yaw = hull.yaw + Math.atan2(right, tiltedForward);
-  pose.pitch = Math.atan2(tiltedUp, Math.hypot(right, tiltedForward));
+  const world = hullDirection(
+    hull,
+    Math.sin(aim.yaw) * Math.cos(aim.pitch),
+    Math.sin(aim.pitch),
+    Math.cos(aim.yaw) * Math.cos(aim.pitch),
+  );
+  pose.yaw = world.yaw;
+  pose.pitch = world.pitch;
   return pose;
 }

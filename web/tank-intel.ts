@@ -130,13 +130,18 @@ export function stepTeamIntel(
                 dx * Math.sin(view.yaw) - dz * Math.cos(view.yaw);
               const depth =
                 forwardward * Math.cos(view.pitch) + dy * Math.sin(view.pitch);
-              const upward =
+              const level =
                 dy * Math.cos(view.pitch) - forwardward * Math.sin(view.pitch);
+              // The frame turned with the view's roll (a tilted hull).
+              const roll = view.roll ?? 0;
+              const across =
+                rightward * Math.cos(roll) + level * Math.sin(roll);
+              const upward =
+                level * Math.cos(roll) - rightward * Math.sin(roll);
               if (
                 depth <= 0.1 ||
                 depth >= sightRange ||
-                Math.abs(rightward) >
-                  depth * Math.tan(view.horizontalFov / 2) ||
+                Math.abs(across) > depth * Math.tan(view.horizontalFov / 2) ||
                 Math.abs(upward) > depth * Math.tan(view.verticalFov / 2)
               )
                 return false;

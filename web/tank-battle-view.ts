@@ -110,14 +110,17 @@ export function battleView(
   if (view === "driver") return driverView(tank);
   // The loader's eye over the cupola pintle, where the host traces his rounds
   // from (web/tank-machine-gun.ts), on whatever ground the tank stands.
-  if (view === "machine-gun")
+  if (view === "machine-gun") {
+    const yaw = tank.yaw + aim.yaw;
     return {
       x: tank.x,
       y: (tank.y ?? 0) + 3.1,
       z: tank.z,
-      yaw: tank.yaw + aim.yaw,
+      yaw,
       pitch: aim.pitch,
+      roll: HEAD_TILT.machineGun * hullRollAlong(tank, yaw, aim.pitch),
     };
+  }
   // The hatch, turned with the turret into the hull's frame.
   const { right, back, height, zero } = COMMANDER_HATCH;
   const sin = Math.sin(aim.yaw),
@@ -134,9 +137,39 @@ export function battleView(
     dy = line.y + line.dy * zero - eye.y,
     dz = line.z + line.dz * zero - eye.z;
   const look = aim.look ?? 0;
+  const yaw = Math.atan2(dx, -dz) + look;
+  const pitch = Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look));
   return {
     ...eye,
-    yaw: Math.atan2(dx, -dz) + look,
-    pitch: Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look)),
+    yaw,
+    pitch,
+    roll: HEAD_TILT.hatch * hullRollAlong(tank, yaw, pitch),
   };
+}
+
+/**
+ * How much of the hull's tilt a head out in the open keeps. Standing in a
+ * hatch or behind the cupola gun, a man rides the steel with his body but
+ * holds his head part of the way level; the driver, pressed to his vision
+ * block, takes all of it (web/tank-driver-view.ts).
+ */
+export const HEAD_TILT = { hatch: 0.7, machineGun: 0.6 } as const;
+
+/**
+ * The hull's tilt as seen looking along `yaw`/`pitch`: the roll a camera
+ * there needs for its up to lean with the hull's up, positive when its right
+ * side rises. Looking ahead it is the hull's roll; looking out to the side,
+ * its pitch.
+ */
+export function hullRollAlong(tank: HullPose, yaw: number, pitch: number) {
+  if (!tank.pitch && !tank.roll) return 0;
+  const up = hullPoint({ ...tank, x: 0, y: 0, z: 0 }, 0, 1, 0);
+  const sy = Math.sin(yaw),
+    cy = Math.cos(yaw),
+    sp = Math.sin(pitch),
+    cp = Math.cos(pitch);
+  // The camera's right and up before it rolls.
+  const across = up.x * cy + up.z * sy;
+  const above = -up.x * sy * sp + up.y * cp + up.z * cy * sp;
+  return Math.atan2(-across, above);
 }

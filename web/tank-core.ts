@@ -66,7 +66,12 @@ import {
   type TankBattlefield,
 } from "./tank-occupation";
 import { terrainHeightAt } from "./tank-terrain";
-import { restingHullPitch, stepHullPitch } from "./tank-suspension";
+import {
+  restingHullPitch,
+  restingHullRoll,
+  stepHullPitch,
+  stepHullRoll,
+} from "./tank-suspension";
 import { cannonWorldPose } from "./tank-world-pose";
 
 export const DRIVE = { forward: 1, reverse: 2, left: 4, right: 8 } as const;
@@ -117,6 +122,8 @@ export interface TankState {
     z: number;
     yaw: number;
     pitch?: number;
+    /** Right side up when positive. Absent on the flat field. */
+    roll?: number;
     speed: number;
     turnRate: number;
     blocked: boolean;
@@ -182,11 +189,20 @@ export class TankCore implements GameCore<TankState> {
         const { tank, turret } = this.state;
         tank.y = terrainHeightAt(terrain, x, z);
         tank.pitch = restingHullPitch(terrain, tank);
+        tank.roll = restingHullRoll(terrain, tank);
         // Begin level with the horizon, then let the live hull take the gun
         // with it. The range demonstration uses the original starting sight.
+        // On a sideways slope the ring is tilted too, which the elevation
+        // has to take out as well to leave the bore level.
         turret.pitch = Math.max(
           AIMING.minPitch,
-          Math.min(AIMING.maxPitch, -tank.pitch),
+          Math.min(
+            AIMING.maxPitch,
+            Math.atan2(
+              -Math.sin(tank.pitch),
+              Math.cos(tank.pitch) * Math.cos(tank.roll),
+            ),
+          ),
         );
       }
       this.state.occupation = {
@@ -572,8 +588,10 @@ export class TankCore implements GameCore<TankState> {
       t.z = z;
       if (battlefield.terrain) t.y = terrainHeightAt(battlefield.terrain, x, z);
     }
-    if (battlefield.terrain)
+    if (battlefield.terrain) {
       t.pitch = stepHullPitch(battlefield.terrain, t, previousSpeed, dt);
+      t.roll = stepHullRoll(battlefield.terrain, t, dt);
+    }
     const occupation = this.state.occupation;
     if (occupation && this.occupationLevel) {
       stepOccupation(
@@ -670,6 +688,7 @@ export class TankCore implements GameCore<TankState> {
       ].every(Number.isFinite) ||
       (next.tank.y !== undefined && !Number.isFinite(next.tank.y)) ||
       (next.tank.pitch !== undefined && !Number.isFinite(next.tank.pitch)) ||
+      (next.tank.roll !== undefined && !Number.isFinite(next.tank.roll)) ||
       next.tank.hp < 0 ||
       next.tank.hp > TANK_RULES.maxHp ||
       typeof next.tank.blocked !== "boolean"

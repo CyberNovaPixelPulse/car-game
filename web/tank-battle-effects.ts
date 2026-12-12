@@ -959,10 +959,10 @@ export class BattleEffects {
   }
 
   /** The hull rocks back on its suspension from the shot, then settles. */
-  rockHull(root: THREE.Object3D, hullPitch = 0) {
+  rockHull(root: THREE.Object3D, hullPitch = 0, hullRoll = 0) {
     root.rotation.order = "YXZ";
     root.rotation.x = hullPitch + this.hull.pitch.x;
-    root.rotation.z = this.hull.roll.x;
+    root.rotation.z = hullRoll + this.hull.roll.x;
   }
 
   /**

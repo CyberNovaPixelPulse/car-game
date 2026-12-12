@@ -6,6 +6,7 @@ import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { BATTLEFIELD, HILL_192_LEVEL, type TankState } from "./tank-core";
 import type { TankBattlefield } from "./tank-occupation";
 import { terrainSegmentHit } from "./tank-terrain";
+import { restingHullPitch, restingHullRoll } from "./tank-suspension";
 import { boxHit } from "./tank-weapons";
 import {
   VehicleModel,
@@ -318,6 +319,7 @@ export class TankScene {
       t.z,
       t.yaw,
       t.pitch,
+      t.roll,
       state.turret.yaw,
       state.turret.pitch,
       ...state.weapon.targets.flatMap((e) => [
@@ -380,6 +382,7 @@ export class TankScene {
         (fired ? fired.yaw - fired.hullYaw : state.turret.yaw),
       fired?.turretPitch ?? fired?.pitch ?? state.turret.pitch,
       fired ? fired.hullPitch : t.pitch,
+      fired ? fired.hullRoll : t.roll,
     );
     this.cannonBlast.present(
       this.player.muzzle,
@@ -395,6 +398,7 @@ export class TankScene {
         state.turret.yaw,
         state.turret.pitch,
         t.pitch,
+        t.roll,
       );
     const view = battleView(
       t,
@@ -402,14 +406,11 @@ export class TankScene {
       this.view,
     );
     this.camera.position.set(view.x, view.y, view.z);
-    // Only the driver's render camera tilts down to his controls.
-    const pitch =
-      this.view === "driver" ? -DRIVER_VIEW.cameraPitch : view.pitch;
-    this.camera.lookAt(
-      view.x + Math.sin(view.yaw) * Math.cos(pitch) * 40,
-      view.y + Math.sin(pitch) * 40,
-      view.z - Math.cos(view.yaw) * Math.cos(pitch) * 40,
-    );
+    // Yaw, then pitch, then roll about the line of sight, the hull's own
+    // "YXZ" order, so the horizon leans and climbs with the ground. The
+    // driver's camera is fixed to the hull and looks down to his controls.
+    this.camera.rotation.set(view.pitch, -view.yaw, view.roll, "YXZ");
+    if (this.view === "driver") this.camera.rotateX(-DRIVER_VIEW.cameraPitch);
     if (this.hill192) {
       const [east, up, south] = this.hill192Art?.sun ?? HILL_192_LIGHT.sun;
       this.sun.position.set(
@@ -467,7 +468,18 @@ export class TankScene {
         ) < LOD_RANGE,
       );
       mesh.position.set(target.x, target.y ?? 0, target.z);
-      mesh.rotation.y = -target.yaw;
+      // On the hill an enemy hull lies on the ground under its tracks too.
+      const ground = this.hill192
+        ? HILL_192_LEVEL.battlefield.terrain
+        : undefined;
+      if (ground)
+        mesh.rotation.set(
+          restingHullPitch(ground, target),
+          -target.yaw,
+          restingHullRoll(ground, target),
+          "YXZ",
+        );
+      else mesh.rotation.y = -target.yaw;
       model.turret.rotation.y = -(target.turretYaw - target.yaw);
       model.setCondition(target.hp > 0, target.phase === "warning");
       // A disabled vehicle stays a recognisable wreck rather than flattening into a toy.
@@ -500,7 +512,7 @@ export class TankScene {
         : undefined,
     });
     this.effects.recoilBarrel(this.elevation);
-    this.effects.rockHull(this.tank, t.pitch);
+    this.effects.rockHull(this.tank, t.pitch, t.roll);
     this.effects.recoilView(this.camera, t);
     this.m2?.view.apply(this.camera, this.shakeScale);
     this.aimSight(state);
@@ -519,10 +531,13 @@ export class TankScene {
     turretYaw: number,
     pitch: number,
     hullPitch?: number,
+    hullRoll?: number,
   ) {
     this.tank.position.set(x, height, z);
-    if (hullPitch === undefined) this.tank.rotation.y = -hullYaw;
-    else this.tank.rotation.set(hullPitch, -hullYaw, 0, "YXZ");
+    if (hullPitch === undefined && hullRoll === undefined)
+      this.tank.rotation.y = -hullYaw;
+    else
+      this.tank.rotation.set(hullPitch ?? 0, -hullYaw, hullRoll ?? 0, "YXZ");
     this.turret.rotation.y = -turretYaw;
     this.elevation.rotation.x = pitch;
   }

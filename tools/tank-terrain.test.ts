@@ -119,7 +119,10 @@ test("a normal main-gun launch uses the terrain height and legacy practice stays
   core.input(2, LOAD);
   core.step(WEAPON_TIMING.load + 0.1);
   core.action(1, FIRE);
-  const worldPivotHeight = (tank.y ?? 0) + 2.48 * Math.cos(tank.pitch ?? 0);
+  // The hull leans on the ground both ways: along it (pitch) and across (roll).
+  const worldPivotHeight =
+    (tank.y ?? 0) +
+    2.48 * Math.cos(tank.pitch ?? 0) * Math.cos(tank.roll ?? 0);
   assert.ok(
     Math.abs(core.view().weapon.projectiles[0].y - worldPivotHeight) < 1e-6,
   );

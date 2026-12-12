@@ -13,6 +13,13 @@ import type { ShellType } from "./tank-weapons";
 import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
 import { WEAPON_TIMING } from "./tank-settings";
 
+/**
+ * How much of the hull's tilt the loader's head takes out by holding itself
+ * level (0 rides the turret exactly, 1 stays dead level). Standing on the
+ * basket floor he keeps himself upright more than the seated crew can.
+ */
+const HEAD_LEVELLING = 0.5;
+
 /** The loader's eye, standing at his place behind the breech or ducked down.
  * Keep in step with CAMERA in tools/blender/interior.py. */
 const STANCE = {
@@ -292,6 +299,9 @@ export class TankInteriorScene {
       state.time < w.ejectAt + 0.25;
     const motion = w.chamber === "ejecting" || tail;
     const stunned = state.time < w.stunnedUntil;
+    const hullPitch = state.tank.pitch ?? 0;
+    const hullRoll = state.tank.roll ?? 0;
+    const tilted = Math.abs(hullPitch) + Math.abs(hullRoll) > 0.0005;
     const stamp = [
       w.chamber,
       w.selectedShell,
@@ -303,6 +313,14 @@ export class TankInteriorScene {
         : motion || w.jam.active
           ? Math.floor(state.time * 30)
           : "still",
+      // Driving over the hill tilts the turret around him: redraw as it leans.
+      tilted
+        ? [
+            Math.round(hullPitch * 400),
+            Math.round(hullRoll * 400),
+            Math.round(state.turret.yaw * 60),
+          ].join()
+        : "level",
     ].join(":");
     if (!this.dirty && stamp === this.visualStamp) return;
     this.dirty = false;
@@ -321,6 +339,20 @@ export class TankInteriorScene {
     this.camera.position.copy(stance.eye);
     this.camera.lookAt(stance.look);
     this.camera.rotation.z += tilt;
+    if (tilted) {
+      // On a slope he rides the steel with his body but holds his head part
+      // of the way level, so the turret around him leans the other way: the
+      // hull's tilt, turned into the turret's frame.
+      const yaw = state.turret.yaw;
+      this.camera.rotateX(
+        -HEAD_LEVELLING *
+          (hullPitch * Math.cos(yaw) + hullRoll * Math.sin(yaw)),
+      );
+      this.camera.rotateZ(
+        -HEAD_LEVELLING *
+          (hullRoll * Math.cos(yaw) - hullPitch * Math.sin(yaw)),
+      );
+    }
     if (this.shake > 0) {
       this.jolt.apply(this.camera, this.shake);
       // His head lags the rocking turret a little, so the steel around him
