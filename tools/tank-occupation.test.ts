@@ -12,8 +12,11 @@ import {
 } from "../web/tank-core";
 import { BOCAGE_LEVEL } from "../web/bocage-level";
 import {
+  occupationMap,
   occupationObjective,
+  occupationRadio,
   occupationStatusText,
+  RADIO_SECONDS,
 } from "../web/occupation-maps";
 import type { OccupationLevel } from "../web/tank-occupation";
 import { FIRE } from "../web/tank-weapons";
@@ -45,7 +48,13 @@ test("an occupation can be won with normal solo controls and restarted", () => {
     return runtime.frame(now).view;
   };
   runtime.startPractice(1000, "driver", HILL_192_LEVEL);
-  assert.equal(frame(0).weapon.targets.length, HILL_192_LEVEL.enemies.length);
+  // Everyone but the counterattack, which waits for A to fall.
+  assert.equal(
+    frame(0).weapon.targets.length,
+    HILL_192_LEVEL.enemies.filter(
+      (enemy) => enemy.deployment?.mode !== "reserve",
+    ).length,
+  );
   assert.equal(frame(0).occupation?.phase, "approach");
 
   runtime.startPractice(1000, "driver", fixture);
@@ -496,4 +505,170 @@ test("hull down behind a low wall some enemy rounds strike the wall or fly over"
     wall.hits < wall.shots,
     "the wall and the turret's height spoil some rounds",
   );
+});
+
+// A counterattack waits off the field until the checkpoint falls.
+const reserveLevel = (
+  points: readonly [{ x: number; z: number }, ...{ x: number; z: number }[]],
+): OccupationLevel => ({
+  ...fixture,
+  battlefield: openField(),
+  spawn: { x: 0, z: 0, yaw: 0 },
+  checkpoint: { x: 0, z: 0, radius: 6, captureSeconds: 3 },
+  zone: { x: 0, z: 140, radius: 6 },
+  captureSeconds: 3,
+  enemies: [
+    {
+      kind: "panzer",
+      x: 0,
+      z: 120,
+      readyAfter: 1,
+      deployment: { mode: "reserve", points },
+    },
+  ],
+});
+
+test("reserves stay off the field until the checkpoint falls, then drive their route and hold its end", () => {
+  const route = [
+    { x: 0, z: 100 },
+    { x: 20, z: 90 },
+    { x: 20, z: 70 },
+  ] as const;
+  const core = startOccupation(reserveLevel(route));
+  assert.equal(core.view().weapon.targets.length, 0, "no reserve at start");
+  core.step(2);
+  assert.equal(
+    core.view().weapon.targets.length,
+    0,
+    "still absent mid-capture",
+  );
+  core.step(1.5);
+  const occupation = core.view().occupation!;
+  assert.equal(occupation.stage, "final");
+  assert.ok(occupation.checkpointAt! > 0);
+  const [reserve] = core.view().weapon.targets;
+  assert.ok(reserve, "the reserve joins once the checkpoint is secured");
+  assert.ok(Math.hypot(reserve.x, reserve.z - 120) < 1, "from its start");
+  assert.ok(reserve.readyAt > occupation.checkpointAt!);
+
+  // Through each route point in order.
+  const visited: number[] = [];
+  for (let i = 0; i < 600; i++) {
+    core.step(0.1);
+    const e = enemyAt(core);
+    route.forEach((p, index) => {
+      if (Math.hypot(e.x - p.x, e.z - p.z) < 0.5 && !visited.includes(index))
+        visited.push(index);
+    });
+  }
+  assert.deepEqual(visited, [0, 1, 2]);
+  const held = enemyAt(core);
+  assert.ok(Math.hypot(held.x - 20, held.z - 70) < 0.5, "holds the last point");
+  assert.equal(held.phase, "guarding");
+  core.step(10);
+  assert.ok(Math.hypot(held.x - 20, held.z - 70) < 0.5, "stays there");
+});
+
+test("a reserve that meets the tank on its route fights it, unbound by any leash", () => {
+  // The route runs past the checkpoint; the reserve leaves it to fight.
+  const core = startOccupation(
+    reserveLevel([
+      { x: 0, z: 30 },
+      { x: 60, z: 30 },
+    ]),
+  );
+  core.step(3.5);
+  assert.equal(core.view().occupation!.stage, "final");
+  let closest = Infinity;
+  for (let i = 0; i < 1400; i++) {
+    core.step(0.1);
+    const e = enemyAt(core);
+    closest = Math.min(closest, Math.hypot(e.x, e.z));
+  }
+  assert.ok(core.view().battle.shots > 0, "it opens fire");
+  assert.ok(core.view().tank.hp < 100, "and hits the tank");
+  // Its route never comes nearer than 30 m; it closed in to fighting range.
+  assert.ok(closest < 15, `closed to ${closest} m`);
+});
+
+test("Hill 192 sends two panzer reserves up the main road toward A", () => {
+  const reserves = HILL_192_LEVEL.enemies.filter(
+    (enemy) => enemy.deployment?.mode === "reserve",
+  );
+  assert.equal(reserves.length, 2);
+  for (const reserve of reserves) {
+    assert.equal(reserve.kind, "panzer");
+    assert.equal(reserve.readyAfter, 4);
+    assert.ok(reserve.deployment?.mode === "reserve");
+    assert.deepEqual(reserve.deployment.points, [
+      { x: -108, z: 120 },
+      { x: -110, z: 60 },
+      { x: -110, z: 0 },
+      { x: -110, z: -60 },
+    ]);
+  }
+  assert.deepEqual(
+    reserves.map(({ x, z }) => [x, z]),
+    [
+      [-104, 170],
+      [-116, 176],
+    ],
+  );
+  const core = startOccupation(HILL_192_LEVEL);
+  const reserveIds = HILL_192_LEVEL.enemies.flatMap((enemy, index) =>
+    enemy.deployment?.mode === "reserve" ? [index] : [],
+  );
+  assert.ok(
+    core
+      .view()
+      .weapon.targets.every((target) => !reserveIds.includes(target.id - 1000)),
+  );
+});
+
+test("Hill 192 radio: briefing, counterattack warning and victory, each for about eight seconds", () => {
+  const core = startOccupation({
+    ...twoStage,
+    spawn: { x: -28, z: 20, yaw: 0 },
+    checkpoint: { x: -28, z: 20, radius: 6, captureSeconds: 3 },
+    zone: { x: -28, z: 20, radius: 6 },
+    captureSeconds: 12,
+  });
+  const radio = () => occupationRadio(core.view());
+  assert.equal(radio()?.cue, "briefing");
+  assert.match(radio()!.text, /\S/);
+  assert.match(radio()!.speaker, /\S/);
+  core.step(2.5);
+  assert.equal(radio()?.cue, "briefing");
+  core.step(1);
+  assert.equal(core.view().occupation!.stage, "final");
+  assert.equal(radio()?.cue, "counterattack", "A falls: the counterattack");
+  core.step(RADIO_SECONDS - 1);
+  assert.equal(radio()?.cue, "counterattack");
+  core.step(1);
+  assert.equal(radio(), undefined, "the warning clears");
+  core.step(4);
+  assert.equal(core.view().battle.won, true);
+  assert.equal(radio()?.cue, "victory");
+  const lines = new Set(
+    (["briefing", "counterattack", "victory"] as const).map(
+      (cue) => occupationMap("hill-192").radio?.[cue].text,
+    ),
+  );
+  assert.equal(lines.size, 3, "three different messages");
+});
+
+test("the briefing clears after eight seconds and maps without radio stay silent", () => {
+  const hill = startOccupation(HILL_192_LEVEL);
+  hill.view().battle.failed = true;
+  assert.equal(occupationRadio(hill.view()), undefined, "silent on defeat");
+  hill.view().battle.failed = false;
+  hill.step(RADIO_SECONDS + 0.5);
+  assert.equal(hill.view().occupation!.stage, "checkpoint");
+  assert.equal(occupationRadio(hill.view()), undefined);
+
+  const bocage = startOccupation(BOCAGE_LEVEL);
+  assert.equal(occupationMap("bocage-village").radio, undefined);
+  assert.equal(occupationRadio(bocage.view()), undefined);
+  bocage.view().battle.won = true;
+  assert.equal(occupationRadio(bocage.view()), undefined);
 });

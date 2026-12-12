@@ -17,6 +17,15 @@ import {
 
 type MapPoint = readonly [x: number, z: number];
 
+/** How long one radio message stays on screen, battle seconds. */
+export const RADIO_SECONDS = 8;
+export type RadioCue = "briefing" | "counterattack" | "victory";
+/** A subtitled radio message (no voice). */
+export interface RadioLine {
+  readonly speaker: string;
+  readonly text: string;
+}
+
 /** Menu, HUD and navigation copy for each playable occupation battlefield. */
 export interface OccupationMap {
   readonly level: OccupationLevel;
@@ -27,6 +36,11 @@ export interface OccupationMap {
   readonly briefing: string;
   /** Names of the two objectives on a level with a checkpoint. */
   readonly objectives?: { readonly checkpoint: string; readonly final: string };
+  /**
+   * Radio subtitles: at the start, when the checkpoint falls (the
+   * counterattack) and on victory. Maps without them stay silent.
+   */
+  readonly radio?: Readonly<Record<RadioCue, RadioLine>>;
   readonly roads: readonly {
     readonly width: number;
     readonly points: readonly MapPoint[];
@@ -48,6 +62,20 @@ export const OCCUPATION_MAPS: readonly OccupationMap[] = [
     briefing:
       "先奪下小地圖上標記的 A 點南側農莊路口，再攻上 B 點 192 高地頂，守住直到進度完成。",
     objectives: { checkpoint: "A 點・南側農莊路口", final: "B 點・192 高地頂" },
+    radio: {
+      briefing: {
+        speaker: "營部",
+        text: "鐵砧呼叫鐵錘三號。先拿下南側農莊路口，再攻上 192 高地。德軍戰車守在路口與高地上，注意樹籬後方。完畢。",
+      },
+      counterattack: {
+        speaker: "營部",
+        text: "鐵錘三號注意！偵察回報兩輛四號戰車從高地北側沿大路南下反撲。守住路口，繼續向高地推進。完畢。",
+      },
+      victory: {
+        speaker: "營部",
+        text: "幹得好，鐵錘三號！192 高地已在我軍手中，步兵正上來接防。原地待命。通話完畢。",
+      },
+    },
     roads: HILL_192_ROADS,
     fields: HILL_192_FIELDS,
   },
@@ -96,4 +124,29 @@ export function occupationStatusText(
   const status = failed ? "占領失敗" : PHASE_LABELS[occupation.phase];
   const percent = Math.floor(occupation.progress * 100);
   return `${occupationObjective(occupation).name}・${status} ${percent}%`;
+}
+
+/**
+ * The radio message on air now: the briefing for the first seconds, the
+ * counterattack warning after the checkpoint falls, and the victory call.
+ */
+export function occupationRadio(state: {
+  readonly time: number;
+  readonly occupation?: OccupationState;
+  readonly battle: { readonly won: boolean; readonly failed: boolean };
+}): (RadioLine & { readonly cue: RadioCue }) | undefined {
+  const { occupation, time } = state;
+  const radio = occupation && occupationMap(occupation.levelId).radio;
+  // A lost battle freezes the clock; the defeat screen speaks for itself.
+  if (!radio || state.battle.failed) return undefined;
+  const cue: RadioCue | undefined = state.battle.won
+    ? "victory"
+    : occupation.checkpointAt !== undefined
+      ? time - occupation.checkpointAt < RADIO_SECONDS
+        ? "counterattack"
+        : undefined
+      : time < RADIO_SECONDS
+        ? "briefing"
+        : undefined;
+  return cue && { cue, ...radio[cue] };
 }

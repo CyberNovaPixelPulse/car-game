@@ -986,6 +986,25 @@ legend {
   border: 4px double var(--hud-muted);
   font-weight: 700;
 }
+/* Radio subtitles: a signals-message strip, no voice. */
+.battle-alerts .radio-subtitle {
+  display: grid;
+  gap: 2px;
+  border-left: 4px solid var(--hud-muted);
+  line-height: 1.5;
+}
+.battle-alerts .radio-subtitle[hidden] {
+  display: none;
+}
+.radio-subtitle .radio-speaker {
+  color: var(--hud-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.radio-subtitle[data-cue="counterattack"] .radio-speaker {
+  color: var(--hud-danger);
+}
 .battle-alerts [data-testid="enemy-warning"],
 .battle-alerts .ejection-warning,
 .battle-alerts .stun-timer,
