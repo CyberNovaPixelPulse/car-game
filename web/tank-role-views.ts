@@ -142,6 +142,12 @@ export class TankRoleViews {
     const station =
       views.context.role === "loader" ? state.weapon.mode : views.context.role;
     const offset = views.motion.sample(state, station, paused, preferences);
+    // Our own recoil and hit jolts follow the same 鏡頭震動 settings.
+    const shake = preferences.enabled
+      ? preferences.overall * preferences.impact
+      : 0;
+    views.exterior?.scene.setShake(shake);
+    views.interior?.scene.setShake(shake);
     const loader = views.loader;
     if (!loader) {
       views.exterior!.scene.render(state, offset, paused ? 0 : held);
@@ -166,6 +172,8 @@ export class TankRoleViews {
       if (views.exterior && !views.exterior.canvas.isConnected) {
         loader.mgViewport.prepend(views.exterior.canvas);
         views.interior!.scene.invalidate();
+        // Every time he comes up to the gun he racks the slide.
+        views.exterior.scene.takeGun();
       }
       views.exterior?.scene.render(state, offset);
     } else {

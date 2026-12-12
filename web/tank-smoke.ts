@@ -36,7 +36,7 @@ export function smokeBlocks(
 export function smokeSight(
   clouds: readonly SmokeCloud[],
   tank: { x: number; z: number; yaw: number },
-  aim: { yaw: number; pitch: number; look?: number },
+  aim: { yaw: number; pitch: number; look?: number; turretYaw?: number },
   machineGun: boolean,
   now: number,
 ) {

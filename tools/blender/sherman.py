@@ -602,6 +602,9 @@ TURRET_RINGS = [  # z, half width, forward reach, rearward reach (plan superelli
     (2.68, 0.7, 0.47, 0.78),
 ]
 TURRET_N = 2.85
+# The loader's .50 pintle on the turret roof (x right, y forward), clear of the
+# ventilator dome and the commander's hatch; the game reads it as LOADER_ROOF.
+ROOF_M2 = (-0.38, -0.72)
 TURRET_CY = -0.03
 ROOF_T = TURRET_RINGS[-1][0]
 
@@ -658,21 +661,33 @@ def turret(k, T):
     p, n = turret_wall(math.radians(-100), 2.3)
     k.disc(T, 0.09, tuple(p + n * 0.01), tuple(n), "cast", depth=0.05)
     k.disc(T, 0.045, tuple(p + n * 0.04), tuple(n), "steel", depth=0.03)
-    # commander's split hatch with its ring, hinges and handles
+    # commander's split hatch with its ring, hinges and handles, thrown open:
+    # the gunner rides head and shoulders out of it. Each half swings up about
+    # its hinge at the outer edge; the front one stands leaning forward, the
+    # rear one lies back over the bustle, both clear of the periscope and the
+    # loader's .50.
     hx_, hy_ = 0.32, -0.32
     roof = ROOF_T
     k.cyl(T, 0.3, 0.08, (hx_, hy_, roof - 0.005), mat="cast", segs=48, bevel=0.012)
     k.ring(T, 0.29, 0.012, (hx_, hy_, roof + 0.035), mat="paint", segs=48)
+    # the open hatch: dark inside the ring
+    k.cyl(T, 0.262, 0.01, (hx_, hy_, roof + 0.036), mat="dark", segs=48, bevel=0.0)
     for sy in S:
+        hinge = Vector((0, hy_ + sy * 0.25, roof + 0.05))
+        swing = Matrix.Rotation(-sy * math.radians(125 if sy > 0 else 163), 4, "X")
+
+        def opened(p):
+            return tuple(hinge + swing @ (Vector(p) - hinge))
+
         pts = []
         for i in range(25):
             a = PI * i / 24
             for z in (roof + 0.035, roof + 0.062):
-                pts.append((hx_ + math.cos(a) * 0.262, hy_ + sy * (0.006 + math.sin(a) * 0.262), z))
+                pts.append(opened((hx_ + math.cos(a) * 0.262, hy_ + sy * (0.006 + math.sin(a) * 0.262), z)))
         k.hull(T, pts, mat="paint", bevel=0.006)
-        k.bar(T, (hx_ - 0.08, hy_ + sy * 0.13, roof + 0.075), (hx_ + 0.08, hy_ + sy * 0.13, roof + 0.075), 0.016, 0.016, mat="steel")
+        k.bar(T, opened((hx_ - 0.08, hy_ + sy * 0.13, roof + 0.075)), opened((hx_ + 0.08, hy_ + sy * 0.13, roof + 0.075)), 0.016, 0.016, mat="steel")
         for x in (hx_ - 0.08, hx_ + 0.08):
-            k.box(T, (0.016, 0.016, 0.03), (x, hy_ + sy * 0.13, roof + 0.065), mat="steel", bevel=0.003)
+            k.hull(T, [opened((x + dx, hy_ + sy * 0.13 + dy, roof + 0.05 + dz)) for dx in (-0.008, 0.008) for dy in (-0.008, 0.008) for dz in (0, 0.03)], mat="steel", bevel=0.003)
         k.cyl_x(T, 0.02, 0.16, (hx_, hy_ + sy * 0.25, roof + 0.05), mat="steel", segs=10)
     # periscopes: gunner's (right, linked to the gun) and loader's (left), with guards
     for x, y in ((0.36, 0.2), (-0.36, 0.16)):
@@ -702,10 +717,14 @@ def turret(k, T):
         for deg in (70, 150):
             p, n = turret_wall(sx * math.radians(deg), 2.5)
             k.eye(T, tuple(p + n * 0.01), "x")
-    # .50 cal M2 on its pintle at the back of the commander's hatch, cocked up for air
-    # defence as in the official M4A4 photographs: socket, post, cradle, receiver with
-    # feed cover and spade grips, jacketed heavy barrel, ammunition box on the left
-    px, py = 0.34, -0.69
+    # .50 cal M2 on its pintle, cocked up for air defence as in the official M4A4
+    # photographs: socket, post, cradle, receiver with feed cover and spade grips,
+    # jacketed heavy barrel, ammunition box on the left. Here it stands at the
+    # left rear of the roof, the loader's side, since he works it from the roof
+    # with the gunner up in the commander's hatch; its own node ("roof_m2",
+    # mount ROOF_M2) so the loader's first-person gun can stand in for it.
+    shell, T = T, "roof_gun"
+    px, py = ROOF_M2
     k.cyl(T, 0.05, 0.05, (px, py, roof + 0.01), mat="cast", segs=16)
     k.cyl(T, 0.024, 0.24, (px, py, roof + 0.14), mat="steel", segs=12)
     piv = Vector((px, py, roof + 0.29))
@@ -727,6 +746,7 @@ def turret(k, T):
     k.box(T, (0.1, 0.27, 0.18), tuple(rc - Vector((0.13, 0, 0)) - up * 0.04), rot=rot, mat="paint", bevel=0.008)
     k.box(T, (0.06, 0.02, 0.012), tuple(rc - Vector((0.13, 0, 0)) + up * 0.055), rot=rot, mat="steel", bevel=0.002)
     # British crews' stowage bin welded to the back of the bustle
+    T = shell
     k.box(T, (0.92, 0.3, 0.32), (0.0, -1.28, 2.2), bevel=0.012)
     k.box(T, (0.95, 0.33, 0.025), (0.0, -1.28, 2.37), bevel=0.006)
     for x in (-0.3, 0.3):

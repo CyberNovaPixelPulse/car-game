@@ -1,5 +1,5 @@
 import { RECONNECT_GRACE_MS } from "./tank-settings";
-import { MG_FIRE, BOW_FIRE } from "./tank-machine-gun";
+import { MG_FIRE, BOW_FIRE, BOW_AIM } from "./tank-machine-gun";
 import { Session, type Room } from "./network";
 import { CREW_ROLES, ROLE_LABELS, ROLE_TASKS, type CrewRole } from "./crew";
 import { GameRuntime } from "./game-runtime";
@@ -12,6 +12,7 @@ import {
 import type { SceneQuality } from "./tank-scene-quality";
 import { TankMechanicalAudio } from "./tank-mechanical-audio";
 import { TankVehicleAudio } from "./tank-vehicle-audio";
+import { audioOutput, loadVolume, saveVolume } from "./tank-volume";
 import {
   LOAD,
   MODE,
@@ -101,8 +102,11 @@ function prepareVote(room: Room, role: CrewRole) {
 let held = 0;
 let warningAudio: AudioContext | undefined;
 let soundEnabled = true;
+let volumePreferences = loadVolume();
 const mechanicalAudio = new TankMechanicalAudio();
 const vehicleAudio = new TankVehicleAudio();
+// The gunner hears his accepted shot as the same recording as the crew.
+mechanicalAudio.voiceCannon = () => vehicleAudio.gunnerShot();
 let soundedShot = 0;
 let soundedStun = 0;
 let soundedDamage: number | undefined;
@@ -130,7 +134,7 @@ function warningTone(hit: boolean) {
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(0.16, start + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
-    oscillator.connect(gain).connect(audio.destination);
+    oscillator.connect(gain).connect(audioOutput(audio));
     oscillator.start(start);
     oscillator.stop(start + 0.18);
     oscillator.onended = () => {
@@ -293,8 +297,8 @@ function practiceMenu(selected: CrewRole = "driver", occupation = false) {
     <button id="practice-begin" type="button">${occupation ? "開始占領戰" : "開始練習"}</button><button id="practice-back" class="secondary" type="button">返回首頁</button></div>`;
   content.querySelector<HTMLButtonElement>("#practice-free")!.onclick = () =>
     practiceMenu(selected, false);
-  content.querySelector<HTMLButtonElement>("#practice-occupation")!.onclick = () =>
-    practiceMenu(selected, true);
+  content.querySelector<HTMLButtonElement>("#practice-occupation")!.onclick =
+    () => practiceMenu(selected, true);
   content
     .querySelectorAll<HTMLButtonElement>("[data-practice-role]")
     .forEach(
@@ -418,9 +422,14 @@ function station(role: CrewRole) {
       saveMotionPreferences(value);
     },
     soundEnabled,
+    volume: volumePreferences,
     onQuality: setSceneQuality,
     onSound: (enabled) => {
       soundEnabled = enabled;
+    },
+    onVolume: (value) => {
+      volumePreferences = value;
+      saveVolume(value);
     },
     onLeave: practice
       ? menu
@@ -528,6 +537,13 @@ const aimKeys: Record<string, number> = {
   ArrowUp: AIM.up,
   ArrowDown: AIM.down,
 };
+const bowKeys: Record<string, number> = {
+  // The driver lays the bow gun with the arrows.
+  ArrowLeft: BOW_AIM.left,
+  ArrowRight: BOW_AIM.right,
+  ArrowUp: BOW_AIM.up,
+  ArrowDown: BOW_AIM.down,
+};
 window.addEventListener("keydown", (event) => {
   if (
     (runtime.mode !== "online" && runtime.mode !== "practice") ||
@@ -595,6 +611,13 @@ window.addEventListener("keydown", (event) => {
     runtime.setInput(held);
     return;
   }
+  if (activeStation?.role === "driver" && bowKeys[event.code]) {
+    event.preventDefault();
+    if (event.repeat) return;
+    held |= bowKeys[event.code];
+    runtime.setInput(held);
+    return;
+  }
   if (activeStation?.role !== "driver" && activeStation?.role !== "loader")
     return;
   const key =
@@ -616,15 +639,17 @@ window.addEventListener("keyup", (event) => {
   const key =
     activeStation?.role === "gunner"
       ? aimKeys[event.code]
-      : event.code === "Space"
-        ? activeStation?.role === "driver"
-          ? BOW_FIRE
-          : MG_FIRE
-        : event.key.toLowerCase() === "r"
-          ? LOAD
-          : event.key.toLowerCase() === "c"
-            ? CROUCH
-            : driveKeys[event.key.toLowerCase()];
+      : activeStation?.role === "driver" && bowKeys[event.code]
+        ? bowKeys[event.code]
+        : event.code === "Space"
+          ? activeStation?.role === "driver"
+            ? BOW_FIRE
+            : MG_FIRE
+          : event.key.toLowerCase() === "r"
+            ? LOAD
+            : event.key.toLowerCase() === "c"
+              ? CROUCH
+              : driveKeys[event.key.toLowerCase()];
   if (!key) return;
   held &= ~key;
   runtime.setInput(held);

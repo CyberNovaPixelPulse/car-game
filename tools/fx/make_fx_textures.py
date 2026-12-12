@@ -7,7 +7,10 @@ muzzle flashes are star-shaped petal bursts. Glow sprites are additive RGB on
 black; smoke and dirt carry straight alpha.
 
 python3 tools/fx/make_fx_textures.py   ->  public/art/fx/{glow,smoke}.png
-The cell layout is mirrored in web/tank-fx-atlas.ts.
+Then run tools/fx/make_explosion_textures.py: it replaces the smoke puffs with
+billowing volumetric ones and adds the fireball, fire-lit smoke and sprays of
+earth the shell explosions use. The cell layout is mirrored in SPRITES in
+web/tank-battle-effects.ts.
 """
 
 import os

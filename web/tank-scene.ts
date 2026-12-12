@@ -1,8 +1,13 @@
 import * as THREE from "three";
+import { PostPipeline } from "./tank-post";
 import { STILL_HEAD } from "./tank-camera-motion";
 import { applyHeadOffset, headStamp } from "./tank-head-camera";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { type TankState } from "./tank-core";
+import { BATTLEFIELD, HILL_192_LEVEL, type TankState } from "./tank-core";
+import type { TankBattlefield } from "./tank-occupation";
+import { terrainSegmentHit } from "./tank-terrain";
+import { restingHullPitch, restingHullRoll } from "./tank-suspension";
+import { boxHit } from "./tank-weapons";
 import {
   VehicleModel,
   preloadVehicles,
@@ -10,7 +15,6 @@ import {
 } from "./tank-vehicle-model";
 import { M2Mount } from "./tank-m2-mount";
 import { buildHill192, HILL_192_LIGHT } from "./hill192-environment";
-import { reducedMotion } from "./tank-recoil";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import { disposeArt } from "./tank-art-materials";
@@ -24,11 +28,11 @@ import {
 import { BattleEffects } from "./tank-battle-effects";
 import { ShellFlights } from "./tank-shell-flights";
 import { FIRING_FEEDBACK } from "./tank-settings";
-import { battleProjection, battleView } from "./tank-battle-view";
+import { battleProjection, battleView, gunLine } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
 import { DriverCockpit } from "./tank-driver-cockpit";
+import { CommanderFigure } from "./tank-commander";
 import { DRIVER_VIEW } from "./tank-driver-view";
-import { TankGunnerControls } from "./tank-gunner-controls";
 import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 
 /** Metres from the eye within which an enemy tank keeps full detail. */
@@ -39,6 +43,8 @@ export class TankScene {
   private renderer!: THREE.WebGLRenderer;
   private disposed = false;
   private sky?: THREE.DataTexture;
+  private post!: PostPipeline;
+  private software = false;
   private lastVisual = "";
   private lastShadow = "";
   private lastDraw = -Infinity;
@@ -49,7 +55,8 @@ export class TankScene {
   private mgFlash!: MuzzleFlash;
   /** The loader's M2 on its cradle; it bucks back with every round. */
   private m2?: M2Mount;
-  private still = reducedMotion();
+  /** Strength of recoil and hit shake, from the crew's 鏡頭震動 settings. */
+  private shakeScale = 1;
   private enemyFlashes = new Map<number, MuzzleFlash>();
   private camera = new THREE.PerspectiveCamera(65, 1, 0.1, 180);
   private mount = new THREE.Group();
@@ -61,9 +68,6 @@ export class TankScene {
   private hill192 = false;
   private hill192Art?: ReturnType<typeof buildHill192>;
   private sun!: THREE.DirectionalLight;
-  private driverArmour?: Promise<boolean>;
-  private gunnerControls?: TankGunnerControls;
-  private gunnerControlsReady?: Promise<boolean>;
   private player!: VehicleModel;
   private width = 0;
   private height = 0;
@@ -77,6 +81,8 @@ export class TankScene {
   private lensSize = new THREE.Vector2();
   /** Instruments, levers and pedals under the driver's slit. */
   private cockpit?: DriverCockpit;
+  /** The gunner in the commander's hatch, seen by the loader on the roof. */
+  private commander!: CommanderFigure;
   constructor(
     private canvas: HTMLCanvasElement,
     private view: "gunner" | "machine-gun" | "driver" = "gunner",
@@ -99,11 +105,18 @@ export class TankScene {
     );
     this.shells = new ShellFlights(this.scene, this.assets.manager);
     this.mgFlash = new MuzzleFlash(this.scene, 0.22);
-    const software = noteRenderer(this.renderer);
+    const software = (this.software = noteRenderer(this.renderer));
+    // Hot things bloom; tone mapping waits for the end of the pipeline.
+    this.post = new PostPipeline(this.renderer, this.scene, this.camera, {
+      bloom: 0.3,
+      radius: 0.32,
+      threshold: 1.35,
+    });
     this.player = new VehicleModel("sherman", this.assets.manager);
     this.tank = this.player.root;
     this.turret = this.player.turret;
     this.elevation = this.player.elevation;
+    this.commander = new CommanderFigure(this.turret, this.assets.manager);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -147,35 +160,9 @@ export class TankScene {
     this.scene.add(this.tank);
     this.scene.add(this.mount);
     if (this.view === "driver") {
-      // The render camera looks down at the cockpit; the vision block stays level.
-      const level = new THREE.Group();
-      level.rotation.x = DRIVER_VIEW.cameraPitch;
-      this.mount.add(level);
-      this.driverArmour = buildDriverArmour(
-        level,
-        this.assets.manager,
-        () => this.disposed,
-      ).catch(() => false);
+      buildDriverArmour(this.camera);
       this.cockpit = new DriverCockpit();
       this.scene.add(this.camera);
-    }
-    if (this.view === "gunner") {
-      this.gunnerControlsReady = TankGunnerControls.load(
-        this.assets.manager,
-        () => this.disposed,
-      )
-        .then((controls) => {
-          if (!controls) return false;
-          if (this.disposed) {
-            disposeArt(controls.root);
-            return false;
-          }
-          this.gunnerControls = controls;
-          this.mount.add(controls.root);
-          this.lastVisual = "";
-          return true;
-        })
-        .catch(() => false);
     }
     if (this.view === "machine-gun") {
       this.m2 = new M2Mount(
@@ -189,6 +176,77 @@ export class TankScene {
     this.observer.observe(this.canvas);
     this.resize();
   }
+  private sightPoint = new THREE.Vector3();
+
+  /**
+   * The gunner watches from the commander's hatch, so his crosshair is not
+   * the middle of the screen: it is drawn where the 75 mm's bore line meets
+   * the first wall, enemy tank or ground, as the host's shell will.
+   */
+  private aimSight(state: TankState) {
+    if (this.view !== "gunner") return;
+    this.sight ??=
+      this.canvas.parentElement?.querySelector<HTMLElement>(".sight") ??
+      undefined;
+    const sight = this.sight;
+    if (!sight?.isConnected) {
+      this.sight = undefined;
+      return;
+    }
+    const line = gunLine(state.tank, state.turret);
+    const field: TankBattlefield =
+      state.occupation?.levelId === "hill-192"
+        ? HILL_192_LEVEL.battlefield
+        : BATTLEFIELD;
+    const reach = 250;
+    const from = [line.x, line.y, line.z];
+    const to = [
+      line.x + line.dx * reach,
+      line.y + line.dy * reach,
+      line.z + line.dz * reach,
+    ];
+    let hit = (terrainSegmentHit(field.terrain, from, to) ?? 1) * reach;
+    for (const box of [
+      ...field.cover,
+      ...state.weapon.targets.filter((t) => t.hp > 0),
+    ]) {
+      const base = "y" in box ? (box.y ?? 0) : 0;
+      const f = boxHit(
+        from,
+        to,
+        [box.x - box.width / 2, base, box.z - box.depth / 2],
+        [box.x + box.width / 2, base + box.height, box.z + box.depth / 2],
+      );
+      if (f !== undefined) hit = Math.min(hit, f * reach);
+    }
+    const p = this.sightPoint
+      .set(
+        line.x + line.dx * hit,
+        line.y + line.dy * hit,
+        line.z + line.dz * hit,
+      )
+      .project((this.camera.updateMatrixWorld(), this.camera));
+    if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) {
+      sight.style.visibility = "hidden";
+      return;
+    }
+    sight.style.visibility = "";
+    sight.style.left = `${50 + p.x * 50}%`;
+    sight.style.top = `${50 - p.y * 50}%`;
+  }
+
+  /** Recoil and hit shake strength, 0 to 1 (the 鏡頭震動 settings). */
+  setShake(scale: number) {
+    this.shakeScale = scale;
+    this.effects.setShake(scale);
+  }
+
+  /** The loader has just taken the machine gun again: he racks it. */
+  takeGun() {
+    this.m2?.rack();
+    this.lastVisual = "";
+  }
+
   setQuality(quality: SceneQuality) {
     if (this.quality === quality) return;
     this.quality = quality;
@@ -203,11 +261,9 @@ export class TankScene {
     if (!force && width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
-    this.renderer.setDrawingBufferSize(
-      width,
-      height,
-      scenePixelRatio(width, height, this.quality),
-    );
+    const ratio = scenePixelRatio(width, height, this.quality);
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+    this.post?.configure(this.quality, width, height, ratio, this.software);
     this.camera.aspect = width / height;
     this.camera.fov = THREE.MathUtils.radToDeg(
       battleProjection(this.view, this.camera.aspect).verticalFov,
@@ -244,13 +300,7 @@ export class TankScene {
     await this.assets.wait();
     if (this.hill192Art && !(await this.hill192Art.ready))
       throw new Error("無法載入 192 高地場景，請重試準備。");
-    const driverArmourReady = await this.driverArmour;
-    const gunnerControlsReady = await this.gunnerControlsReady;
     if (this.disposed) throw new Error("視野準備已取消。");
-    if (driverArmourReady === false)
-      throw new Error("無法載入駕駛觀察窗，請重試準備。");
-    if (gunnerControlsReady === false)
-      throw new Error("無法載入砲手動作，請重試準備。");
     this.render(state); // Instantiate authority-provided vehicle art, without advancing any rules.
     await this.assets.wait();
     if (this.disposed) throw new Error("視野準備已取消。");
@@ -273,6 +323,7 @@ export class TankScene {
       t.z,
       t.yaw,
       t.pitch,
+      t.roll,
       state.turret.yaw,
       state.turret.pitch,
       ...state.weapon.targets.flatMap((e) => [
@@ -300,10 +351,10 @@ export class TankScene {
     const visual = [
       pose,
       headStamp(offset),
-      this.gunnerControls && state.turret.yawRate,
-      this.gunnerControls && state.turret.pitchRate,
       aimState.yaw,
       aimState.pitch,
+      // The loader on the roof watches the gunner turn his head.
+      this.view === "machine-gun" ? state.turret.look : 0,
       state.weapon.targets.map((e) => e.phase).join(),
       state.weapon.projectiles.map((p) => [p.id, p.x, p.y, p.z].join()).join(),
       state.battle.projectiles.map((p) => [p.id, p.x, p.y, p.z].join()).join(),
@@ -323,7 +374,13 @@ export class TankScene {
     }
     this.lastVisual = visual;
     this.lastDraw = now;
-    this.tank.visible = this.view === "gunner";
+    // The gunner sees our own hull from his hatch, the loader from the roof;
+    // the loader's first-person .50 stands in for the one on the model, and
+    // he sees the gunner up in the commander's hatch.
+    const roof = this.view === "machine-gun";
+    this.tank.visible = this.view === "gunner" || roof;
+    this.player.roofGun.visible = !roof;
+    this.commander.pose(roof, state.turret.look, state.turret.pitch);
     this.player.animate(t.x, t.z, t.yaw);
     const fired =
       shotAge < CANNON_BLAST_SECONDS ? state.weapon.lastShotPose : undefined;
@@ -337,6 +394,7 @@ export class TankScene {
         (fired ? fired.yaw - fired.hullYaw : state.turret.yaw),
       fired?.turretPitch ?? fired?.pitch ?? state.turret.pitch,
       fired ? fired.hullPitch : t.pitch,
+      fired ? fired.hullRoll : t.roll,
     );
     this.cannonBlast.present(
       this.player.muzzle,
@@ -352,21 +410,21 @@ export class TankScene {
         state.turret.yaw,
         state.turret.pitch,
         t.pitch,
+        t.roll,
       );
     const view = battleView(
       t,
-      this.view === "machine-gun" ? state.weapon.mg : state.turret,
+      this.view === "machine-gun"
+        ? { ...state.weapon.mg, turretYaw: state.turret.yaw }
+        : state.turret,
       this.view,
     );
     this.camera.position.set(view.x, view.y, view.z);
-    // Only the driver's render camera tilts down to his controls.
-    const pitch =
-      this.view === "driver" ? -DRIVER_VIEW.cameraPitch : view.pitch;
-    this.camera.lookAt(
-      view.x + Math.sin(view.yaw) * Math.cos(pitch) * 40,
-      view.y + Math.sin(pitch) * 40,
-      view.z - Math.cos(view.yaw) * Math.cos(pitch) * 40,
-    );
+    // Yaw, then pitch, then roll about the line of sight, the hull's own
+    // "YXZ" order, so the horizon leans and climbs with the ground. The
+    // driver's camera is fixed to the hull and looks down to his controls.
+    this.camera.rotation.set(view.pitch, -view.yaw, view.roll, "YXZ");
+    if (this.view === "driver") this.camera.rotateX(-DRIVER_VIEW.cameraPitch);
     if (this.hill192) {
       const [east, up, south] = this.hill192Art?.sun ?? HILL_192_LIGHT.sun;
       this.sun.position.set(
@@ -381,8 +439,7 @@ export class TankScene {
     this.mount.quaternion.copy(this.camera.quaternion);
     this.camera.getWorldDirection(this.sightDirection);
     applyHeadOffset(this.camera, offset, this.view === "driver");
-    this.gunnerControls?.pose(state.turret, offset);
-    if (this.view !== "driver") {
+    if (this.view === "machine-gun") {
       this.sight ??=
         this.canvas.parentElement?.querySelector<HTMLElement>(".sight") ??
         undefined;
@@ -425,7 +482,18 @@ export class TankScene {
         ) < LOD_RANGE,
       );
       mesh.position.set(target.x, target.y ?? 0, target.z);
-      mesh.rotation.y = -target.yaw;
+      // On the hill an enemy hull lies on the ground under its tracks too.
+      const ground = this.hill192
+        ? HILL_192_LEVEL.battlefield.terrain
+        : undefined;
+      if (ground)
+        mesh.rotation.set(
+          restingHullPitch(ground, target),
+          -target.yaw,
+          restingHullRoll(ground, target),
+          "YXZ",
+        );
+      else mesh.rotation.y = -target.yaw;
       model.turret.rotation.y = -(target.turretYaw - target.yaw);
       model.setCondition(target.hp > 0, target.phase === "warning");
       // A disabled vehicle stays a recognisable wreck rather than flattening into a toy.
@@ -458,14 +526,15 @@ export class TankScene {
         : undefined,
     });
     this.effects.recoilBarrel(this.elevation);
-    this.effects.rockHull(this.tank, t.pitch);
+    this.effects.rockHull(this.tank, t.pitch, t.roll);
     this.effects.recoilView(this.camera, t);
-    this.m2?.view.apply(this.camera, this.still ? 0 : 1);
+    this.m2?.view.apply(this.camera, this.shakeScale);
+    this.aimSight(state);
     this.effects.setLens(
       this.camera,
       this.renderer.getDrawingBufferSize(this.lensSize).y,
     );
-    this.renderer.render(this.scene, this.camera);
+    this.post.render();
     this.cockpit?.render(this.renderer, this.camera);
   }
   private posePlayer(
@@ -476,16 +545,19 @@ export class TankScene {
     turretYaw: number,
     pitch: number,
     hullPitch?: number,
+    hullRoll?: number,
   ) {
     this.tank.position.set(x, height, z);
-    if (hullPitch === undefined) this.tank.rotation.y = -hullYaw;
-    else this.tank.rotation.set(hullPitch, -hullYaw, 0, "YXZ");
+    if (hullPitch === undefined && hullRoll === undefined)
+      this.tank.rotation.y = -hullYaw;
+    else this.tank.rotation.set(hullPitch ?? 0, -hullYaw, hullRoll ?? 0, "YXZ");
     this.turret.rotation.y = -turretYaw;
     this.elevation.rotation.x = pitch;
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.post?.dispose();
     this.assets.cancel();
     this.environment.abort();
     this.sky?.dispose();
@@ -494,6 +566,7 @@ export class TankScene {
     this.shells?.dispose();
     this.mgFlash?.dispose();
     this.cockpit?.dispose();
+    this.commander?.dispose();
     for (const flash of this.enemyFlashes.values()) flash.dispose();
     this.enemyFlashes.clear();
     this.observer?.disconnect();

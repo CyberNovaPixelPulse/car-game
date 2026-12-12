@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { PostPipeline } from "./tank-post";
+import { noteRenderer } from "./tank-vehicle-model";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { ammoPiece, loadAmmo, type AmmoPiece } from "./tank-ammo-art";
@@ -10,6 +12,13 @@ import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 import type { ShellType } from "./tank-weapons";
 import { HullRock, ViewJolt, barrelTravel } from "./tank-recoil";
 import { WEAPON_TIMING } from "./tank-settings";
+
+/**
+ * How much of the hull's tilt the loader's head takes out by holding itself
+ * level (0 rides the turret exactly, 1 stays dead level). Standing on the
+ * basket floor he keeps himself upright more than the seated crew can.
+ */
+const HEAD_LEVELLING = 0.5;
 
 /** The loader's eye, standing at his place behind the breech or ducked down.
  * Keep in step with CAMERA in tools/blender/interior.py. */
@@ -61,12 +70,17 @@ export class TankInteriorScene {
   private textures: THREE.Texture[] = [];
   private materials: THREE.Material[] = [];
   private envMap?: THREE.Texture;
+  private post?: PostPipeline;
+  private software = false;
   private dirty = true;
   private visualStamp = "";
   /** The tank rocking under the loader, and his head jarred by the breech. */
   private hull = new HullRock();
   private jolt = new ViewJolt();
   private shots = -1;
+  private hitAt = Number.NaN;
+  /** Strength of the breech and hit shake, 0 to 1 (the 鏡頭震動 settings). */
+  private shake = 1;
   private width = 0;
   private height = 0;
   private reducedMotion = matchMedia("(prefers-reduced-motion: reduce)")
@@ -86,6 +100,15 @@ export class TankInteriorScene {
   private build() {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    // The lamp and hot brass glow; on high quality the turret's crevices and
+    // the contact shadows of everything stowed in it deepen.
+    this.software = noteRenderer(this.renderer);
+    this.post = new PostPipeline(this.renderer, this.scene, this.camera, {
+      bloom: 0.35,
+      radius: 0.4,
+      threshold: 1.1,
+      occlusion: true,
+    });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -111,6 +134,27 @@ export class TankInteriorScene {
     const fill = new THREE.PointLight(0xbfd0cc, 1.5, 4, 2);
     fill.position.set(-0.4, 1.55, 0.25);
     this.scene.add(fill);
+    // Daylight down the loader's periscope (tools/blender/interior.py): its
+    // lower window glows bright and lays a faint cool light into the turret,
+    // against the lamp's warmth.
+    const daylight = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.095, 0.05),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.3, 2.6, 2.9) }),
+    );
+    daylight.position.set(0.42, 1.755, -0.36);
+    this.materials.push(daylight.material);
+    this.scene.add(daylight);
+    const sky = new THREE.SpotLight(
+      0xd8e6ff,
+      1.4,
+      3.2,
+      Math.PI / 4.5,
+      0.9,
+      1.6,
+    );
+    sky.position.set(0.42, 1.72, -0.33);
+    sky.target.position.set(0.25, 0.9, 0.35);
+    this.scene.add(sky, sky.target);
     const bulb = new THREE.Mesh(
       new THREE.SphereGeometry(0.035, 16, 10),
       new THREE.MeshStandardMaterial({
@@ -198,6 +242,12 @@ export class TankInteriorScene {
   invalidate() {
     this.dirty = true;
   }
+  setShake(scale: number) {
+    if (scale === this.shake) return;
+    this.shake = scale;
+    this.dirty = true;
+  }
+
   setQuality(quality: SceneQuality) {
     if (this.quality === quality) return;
     this.quality = quality;
@@ -212,11 +262,9 @@ export class TankInteriorScene {
     if (!force && w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
-    this.renderer.setDrawingBufferSize(
-      w,
-      h,
-      scenePixelRatio(w, h, this.quality),
-    );
+    const ratio = scenePixelRatio(w, h, this.quality);
+    this.renderer.setDrawingBufferSize(w, h, ratio);
+    this.post?.configure(this.quality, w, h, ratio, this.software);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -237,9 +285,12 @@ export class TankInteriorScene {
     // The breech slams back right beside him.
     if (this.shots >= 0 && w.shotsFired > this.shots) this.jolt.hit(0.6);
     this.shots = w.shotsFired;
+    // A shell striking the armour throws him against the turret wall.
+    if (!Number.isNaN(this.hitAt) && state.battle.lastHitAt !== this.hitAt)
+      this.jolt.hit(1.7);
+    this.hitAt = state.battle.lastHitAt;
     const sinceShot = state.time - (w.ejectAt - WEAPON_TIMING.eject);
-    const shaking =
-      !this.reducedMotion && (this.jolt.moving || this.hull.moving);
+    const shaking = this.shake > 0 && (this.jolt.moving || this.hull.moving);
     // An enclosed, motionless workplace does not need to redraw the world at
     // every host/UI tick. All authority clocks still advance outside this view.
     const tail =
@@ -248,6 +299,9 @@ export class TankInteriorScene {
       state.time < w.ejectAt + 0.25;
     const motion = w.chamber === "ejecting" || tail;
     const stunned = state.time < w.stunnedUntil;
+    const hullPitch = state.tank.pitch ?? 0;
+    const hullRoll = state.tank.roll ?? 0;
+    const tilted = Math.abs(hullPitch) + Math.abs(hullRoll) > 0.0005;
     const stamp = [
       w.chamber,
       w.selectedShell,
@@ -259,6 +313,14 @@ export class TankInteriorScene {
         : motion || w.jam.active
           ? Math.floor(state.time * 30)
           : "still",
+      // Driving over the hill tilts the turret around him: redraw as it leans.
+      tilted
+        ? [
+            Math.round(hullPitch * 400),
+            Math.round(hullRoll * 400),
+            Math.round(state.turret.yaw * 60),
+          ].join()
+        : "level",
     ].join(":");
     if (!this.dirty && stamp === this.visualStamp) return;
     this.dirty = false;
@@ -277,15 +339,30 @@ export class TankInteriorScene {
     this.camera.position.copy(stance.eye);
     this.camera.lookAt(stance.look);
     this.camera.rotation.z += tilt;
-    if (!this.reducedMotion) {
-      this.jolt.apply(this.camera);
+    if (tilted) {
+      // On a slope he rides the steel with his body but holds his head part
+      // of the way level, so the turret around him leans the other way: the
+      // hull's tilt, turned into the turret's frame.
+      const yaw = state.turret.yaw;
+      this.camera.rotateX(
+        -HEAD_LEVELLING *
+          (hullPitch * Math.cos(yaw) + hullRoll * Math.sin(yaw)),
+      );
+      this.camera.rotateZ(
+        -HEAD_LEVELLING *
+          (hullRoll * Math.cos(yaw) - hullPitch * Math.sin(yaw)),
+      );
+    }
+    if (this.shake > 0) {
+      this.jolt.apply(this.camera, this.shake);
       // His head lags the rocking turret a little, so the steel around him
       // seems to sway: the hull's rock, turned into the turret's frame.
       const yaw = state.turret.yaw;
       const p = this.hull.pitch.x,
         r = this.hull.roll.x;
-      this.camera.rotateX(-0.4 * (p * Math.cos(yaw) + r * Math.sin(yaw)));
-      this.camera.rotateZ(-0.4 * (r * Math.cos(yaw) - p * Math.sin(yaw)));
+      const lag = 0.4 * this.shake;
+      this.camera.rotateX(-lag * (p * Math.cos(yaw) + r * Math.sin(yaw)));
+      this.camera.rotateZ(-lag * (r * Math.cos(yaw) - p * Math.sin(yaw)));
     }
     this.round.visible = w.chamber === "loading";
     for (const [type, model] of this.roundModels)
@@ -314,7 +391,8 @@ export class TankInteriorScene {
     );
     this.case.rotation.set(flight * 1.3, 0, flight * 0.6);
     this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.render(this.scene, this.camera);
+    if (this.post) this.post.render();
+    else this.renderer.render(this.scene, this.camera);
   }
   dispose() {
     if (this.disposed) return;
@@ -330,6 +408,7 @@ export class TankInteriorScene {
       textures: this.textures,
     });
     this.envMap?.dispose();
+    this.post?.dispose();
     this.renderer?.dispose();
     this.renderer?.forceContextLoss();
   }

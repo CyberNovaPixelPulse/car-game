@@ -49,7 +49,8 @@ interface Voice {
 }
 
 /**
- * The loader's M2 played from the crew's own recording, a round at a time.
+ * A machine gun played from the crew's own M2 recording, a round at a time:
+ * the loader's M2, and the driver's bow gun on its own faster cadence.
  * Each round starts the next one-cycle slice of a recorded burst (its report
  * plus the echo of the rounds before it) and cuts the previous one where it
  * begins; when the firing stops, the burst's own ring-out carries on. The
@@ -70,6 +71,8 @@ export class M2Voice {
   constructor(
     readonly context: AudioContext,
     private burst: M2Burst,
+    /** Seconds between rounds: the gun's own cadence. */
+    private interval: number = MG_RULES.interval,
   ) {}
 
   /** Note each fresh state, to keep the grid behind the slowest arrivals. */
@@ -90,7 +93,7 @@ export class M2Voice {
    * sound, for layers that should land with it.
    */
   fire(count: number, now: number, out: AudioNode, level: number) {
-    const interval = MG_RULES.interval;
+    const interval = this.interval;
     const lag = Math.max(0.03, Math.min(0.14, this.gap * 1.3 + 0.008));
     const times: number[] = [];
     for (let i = 0; i < count; i++) {

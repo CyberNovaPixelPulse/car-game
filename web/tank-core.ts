@@ -22,6 +22,7 @@ import {
 import {
   MG_FIRE,
   BOW_FIRE,
+  BOW_AIM_KEYS,
   stepMachineGun,
   stepBowGun,
 } from "./tank-machine-gun";
@@ -65,8 +66,13 @@ import {
   type TankBattlefield,
 } from "./tank-occupation";
 import { terrainHeightAt } from "./tank-terrain";
-import { restingHullPitch, stepHullPitch } from "./tank-suspension";
-import { cannonWorldPose } from "./tank-world-pose";
+import {
+  restingHullPitch,
+  restingHullRoll,
+  stepHullPitch,
+  stepHullRoll,
+} from "./tank-suspension";
+import { cannonWorldPose, loaderEye } from "./tank-world-pose";
 
 export const DRIVE = { forward: 1, reverse: 2, left: 4, right: 8 } as const;
 /** Role-scoped held bits; cannon fire remains a separate discrete action. */
@@ -116,6 +122,8 @@ export interface TankState {
     z: number;
     yaw: number;
     pitch?: number;
+    /** Right side up when positive. Absent on the flat field. */
+    roll?: number;
     speed: number;
     turnRate: number;
     blocked: boolean;
@@ -181,11 +189,20 @@ export class TankCore implements GameCore<TankState> {
         const { tank, turret } = this.state;
         tank.y = terrainHeightAt(terrain, x, z);
         tank.pitch = restingHullPitch(terrain, tank);
+        tank.roll = restingHullRoll(terrain, tank);
         // Begin level with the horizon, then let the live hull take the gun
         // with it. The range demonstration uses the original starting sight.
+        // On a sideways slope the ring is tilted too, which the elevation
+        // has to take out as well to leave the bore level.
         turret.pitch = Math.max(
           AIMING.minPitch,
-          Math.min(AIMING.maxPitch, -tank.pitch),
+          Math.min(
+            AIMING.maxPitch,
+            Math.atan2(
+              -Math.sin(tank.pitch),
+              Math.cos(tank.pitch) * Math.cos(tank.roll),
+            ),
+          ),
         );
       }
       this.state.occupation = {
@@ -267,7 +284,7 @@ export class TankCore implements GameCore<TankState> {
     this.controls.set(
       participant,
       this.roleOf(participant) === "driver"
-        ? keys & (15 | BOW_FIRE)
+        ? keys & (15 | BOW_FIRE | BOW_AIM_KEYS)
         : this.roleOf(participant) === "gunner"
           ? keys & (15 | AIM.lookLeft | AIM.lookRight)
           : this.roleOf(participant) === "loader"
@@ -389,7 +406,13 @@ export class TankCore implements GameCore<TankState> {
     stepMachineGun(
       w,
       {
-        ...this.state.tank,
+        // The loader up on the roof behind the gun (LOADER_ROOF).
+        ...loaderEye(
+          this.state.tank,
+          this.state.turret.yaw,
+          w.mg.yaw,
+          w.mg.pitch,
+        ),
         yaw: this.state.tank.yaw + w.mg.yaw,
         pitch: w.mg.pitch,
       },
@@ -410,6 +433,7 @@ export class TankCore implements GameCore<TankState> {
       this.state.time,
       battlefield.cover,
       battlefield.terrain,
+      driverKeys & BOW_AIM_KEYS,
     );
     stepEnemies(
       this.state.battle,
@@ -510,7 +534,15 @@ export class TankCore implements GameCore<TankState> {
       steering * DRIVING.turnRate,
       dt * DRIVING.turnAcceleration,
     );
-    t.yaw = (t.yaw + t.turnRate * dt + Math.PI * 2) % (Math.PI * 2);
+    const turned = t.turnRate * dt;
+    t.yaw = (t.yaw + turned + Math.PI * 2) % (Math.PI * 2);
+    // The turret holds its bearing over the ground while the hull turns under
+    // it, and so does the roof machine gun on it: neither crew loses his
+    // target to the driver's steering. Recoil, terrain and hits still move
+    // them with the hull.
+    turret.yaw = (turret.yaw - turned + Math.PI * 4) % (Math.PI * 2);
+    this.state.weapon.mg.yaw =
+      (this.state.weapon.mg.yaw - turned + Math.PI * 4) % (Math.PI * 2);
     const x = t.x + Math.sin(t.yaw) * t.speed * dt;
     const z = t.z - Math.cos(t.yaw) * t.speed * dt;
     const r = battlefield.tankRadius;
@@ -570,8 +602,10 @@ export class TankCore implements GameCore<TankState> {
       t.z = z;
       if (battlefield.terrain) t.y = terrainHeightAt(battlefield.terrain, x, z);
     }
-    if (battlefield.terrain)
+    if (battlefield.terrain) {
       t.pitch = stepHullPitch(battlefield.terrain, t, previousSpeed, dt);
+      t.roll = stepHullRoll(battlefield.terrain, t, dt);
+    }
     const occupation = this.state.occupation;
     if (occupation && this.occupationLevel) {
       stepOccupation(
@@ -668,6 +702,7 @@ export class TankCore implements GameCore<TankState> {
       ].every(Number.isFinite) ||
       (next.tank.y !== undefined && !Number.isFinite(next.tank.y)) ||
       (next.tank.pitch !== undefined && !Number.isFinite(next.tank.pitch)) ||
+      (next.tank.roll !== undefined && !Number.isFinite(next.tank.roll)) ||
       next.tank.hp < 0 ||
       next.tank.hp > TANK_RULES.maxHp ||
       typeof next.tank.blocked !== "boolean"

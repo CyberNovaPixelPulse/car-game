@@ -13,6 +13,8 @@ export interface TracerSpec {
   color: [number, number, number];
   /** Metres the trace takes to light after leaving the muzzle. */
   ignite: number;
+  /** How hot the compound burns; 1 unless the round should stand out more. */
+  brightness?: number;
 }
 
 /** .50 M2 with M17 tracer: red-orange, about 870 m/s. */
@@ -25,14 +27,18 @@ export const M2_TRACER: TracerSpec = {
   ignite: 5,
 };
 
-/** .30 M1919 in the bow mount: a thinner, slightly slower streak. */
+/**
+ * .30 M1919 in the bow mount: the driver walks its fire onto a target by
+ * watching the tracers through his slit, so they burn long, thick and hot.
+ */
 export const M1919_TRACER: TracerSpec = {
   speed: 850,
-  streak: 7,
-  width: 0.026,
-  minPixels: 0.75,
-  color: [1, 0.46, 0.16],
-  ignite: 4,
+  streak: 12,
+  width: 0.05,
+  minPixels: 1.8,
+  color: [1, 0.5, 0.18],
+  ignite: 2,
+  brightness: 1.7,
 };
 
 interface Round {
@@ -102,6 +108,7 @@ export class TracerRounds {
         varying vec2 vUv;
         varying vec3 vTint;
         varying float vAlpha;
+        varying float vBright;
         void main() {
           vec4 a = modelViewMatrix * vec4(tailPos, 1.0);
           vec4 b = modelViewMatrix * vec4(headPos, 1.0);
@@ -134,10 +141,12 @@ export class TracerRounds {
           vUv = position.xy;
           vTint = tint;
           vAlpha = look.w;
+          vBright = look.z;
         }`,
       fragmentShader: `varying vec2 vUv;
         varying vec3 vTint;
         varying float vAlpha;
+        varying float vBright;
         void main() {
           float across = 1.0 - abs(vUv.y);
           float glow = pow(across, 1.7);
@@ -147,7 +156,7 @@ export class TracerRounds {
           float alpha = (0.8 * glow + core) * along * vAlpha;
           if (alpha < 0.003) discard;
           vec3 colour = mix(vTint, vec3(1.0, 0.93, 0.78), core);
-          gl_FragColor = vec4(colour * 1.6, alpha);
+          gl_FragColor = vec4(colour * 1.6 * vBright, alpha);
         }`,
     });
     this.mesh = new THREE.Mesh(geometry, this.material);
@@ -201,7 +210,13 @@ export class TracerRounds {
       this.tail.setXYZ(n, tail.x, tail.y, tail.z);
       this.head.setXYZ(n, head.x, head.y, head.z);
       const lit = Math.min(1, r.travelled / r.spec.ignite);
-      this.look.setXYZW(n, r.spec.width, r.spec.minPixels, 0, lit * lit);
+      this.look.setXYZW(
+        n,
+        r.spec.width,
+        r.spec.minPixels,
+        r.spec.brightness ?? 1,
+        lit * lit,
+      );
       this.tint.setXYZ(n, ...r.spec.color);
       n++;
       return true;

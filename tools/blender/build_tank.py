@@ -13,6 +13,8 @@ Node contract read by web/tank-vehicle-model.ts:
   elevation       child of turret, pitch pivot on the trunnions
   muzzle          child of elevation, at the bore exit
   hull / running_gear / turret_shell / gun   static meshes
+  roof_m2         Sherman only: the .50 on the turret roof, child of turret,
+                  hidden while the loader works his own first-person gun
   wheel_*         spinning wheels, extras.spin_r (rolling radius)
   track_link      one link, template for the runtime instanced track
   <name>_lod1     decimated sibling of every mesh above, shown beyond close range
@@ -724,6 +726,9 @@ def assemble(kind, spec, k):
     gun = k.realise("gun", "gun", {"dirt": 0.0})
     C.parent_keep(gun, elevation)
     C.empty("muzzle", (0, spec["muzzle"], tz), elevation)
+    if k.groups.get("roof_gun"):
+        # A machine gun on the roof the game can hide while a crewman works it.
+        C.parent_keep(k.realise("roof_gun", "roof_m2", {"dirt": 0.0}), turret)
 
     templates = []
     for side, sx in (("L", -1), ("R", 1)):
@@ -765,7 +770,8 @@ def main():
     k = C.Kit(mats)
     spec = BUILDERS[kind](k)
     root, templates = assemble(kind, spec, k)
-    meshes = [o for o in [bpy.data.objects[n] for n in ("hull", "running_gear", "turret_shell", "gun", "track_link")]] + templates
+    names = ("hull", "running_gear", "turret_shell", "gun", "roof_m2", "track_link")
+    meshes = [bpy.data.objects[n] for n in names if n in bpy.data.objects] + templates
     C.unwrap(meshes)
     work = tempfile.mkdtemp(prefix=f"tank-{kind}-")
     files = C.bake_atlas(meshes, tex, work)

@@ -19,6 +19,11 @@ import { MG_RULES, REPAIR_RULES, TANK_RULES } from "./tank-settings";
 import { smokeSight } from "./tank-smoke";
 import { JAM_RULES, SHELL_LABELS } from "./tank-weapons";
 import { cannonWorldPose } from "./tank-world-pose";
+import {
+  mountVolumeControls,
+  volumeControlsMarkup,
+} from "./tank-volume-controls";
+import type { VolumePreferences } from "./tank-volume";
 
 const calibrationResult = `<p class="repair-calibration-result hud-panel" data-testid="repair-calibration-result" hidden><span class="calibration-result-message" role="status"></span><span class="calibration-shared-needle" aria-hidden="true"></span></p>`;
 
@@ -73,6 +78,7 @@ function stationMarkup(
       ${motionControlsMarkup()}
       <button type="button" class="secondary" id="station-fullscreen" aria-pressed="false" aria-describedby="station-display-status">進入全螢幕</button>
       <button type="button" class="secondary" id="station-sound" aria-pressed="${soundEnabled}">音效：${soundEnabled ? "開" : "關"}</button>
+      ${volumeControlsMarkup()}
       <button class="secondary" id="station-leave">${practice ? "離開練習" : "離開房間"}</button>
     </div>
       ${role === "loader" ? calibrationResult : ""}
@@ -100,7 +106,7 @@ function stationMarkup(
         : role === "driver"
           ? `
       <div class="battle-viewport driver-viewport"></div>
-      <div class="battle-work hud-panel"><p class="note">觀察窗固定朝車頭，側後方請隊友協助觀察。</p><p class="note">按住 W／S 前進與倒車，A／D 左右轉向。</p><p>車體機槍熱度 <strong data-testid="bow-heat">0</strong>% · <span data-testid="bow-status">可以射擊</span> · 已射擊 <strong data-testid="bow-shot-count">0</strong> 發</p><p class="note">按住空白鍵射擊車體機槍（固定朝車頭，打坦克幾乎沒有傷害）。</p></div>
+      <div class="battle-work hud-panel"><p class="note">觀察窗固定朝車頭，側後方請隊友協助觀察。</p><p class="note">按住 W／S 前進與倒車，A／D 左右轉向。</p><p>車體機槍熱度 <strong data-testid="bow-heat">0</strong>% · <span data-testid="bow-status">可以射擊</span> · 已射擊 <strong data-testid="bow-shot-count">0</strong> 發</p><p class="note">方向鍵瞄準車體機槍（左右 36°、上下 10°，都在觀察窗看得到的範圍內），按住空白鍵射擊；打坦克幾乎沒有傷害。</p></div>
     `
           : `
       <div class="loader-workspace">
@@ -132,8 +138,10 @@ interface StationControls {
   motion: CameraPreferences;
   onMotion: (value: CameraPreferences) => void;
   soundEnabled: boolean;
+  volume: VolumePreferences;
   onQuality: (quality: SceneQuality) => void;
   onSound: (enabled: boolean) => void;
+  onVolume: (value: VolumePreferences) => void;
   onLeave: () => void;
   onReturn: () => void;
   practice?: PracticeControls;
@@ -185,6 +193,7 @@ export function mountStation(
   element.append(recovery);
   const disposeFullscreen = attachFullscreenControl(element);
   mountMotionControls(element, controls.motion, controls.onMotion);
+  mountVolumeControls(element, controls.volume, controls.onVolume);
   quality.value = controls.quality;
   quality.onchange = () => {
     const value = quality.value;
@@ -384,7 +393,9 @@ function contactReadout(contact: EnemyContact, time: number, detail: boolean) {
 }
 
 function sightReadout(state: TankState, machineGun: boolean) {
-  const aim = machineGun ? state.weapon.mg : state.turret;
+  const aim = machineGun
+    ? { ...state.weapon.mg, turretYaw: state.turret.yaw }
+    : state.turret;
   return smokeSight(state.weapon.smoke, state.tank, aim, machineGun, state.time)
     .obscured
     ? "煙幕遮蔽視線"
@@ -395,7 +406,6 @@ function bindGunnerHud(root: HTMLElement) {
   const yawRate = readout(root, "turret-yaw-rate");
   const pitchRate = readout(root, "turret-pitch-rate");
   const look = readout(root, "gunner-look");
-  const sight = root.querySelector<HTMLElement>(".sight");
   const smoke = readout(root, "smoke-status");
   const warning = readout(root, "enemy-warning");
   const activity = readout(root, "enemy-activity");
@@ -404,14 +414,14 @@ function bindGunnerHud(root: HTMLElement) {
   return (state: TankState) => {
     yawRate.textContent = `${degrees(state.turret.yawRate)}°/s`;
     pitchRate.textContent = `${degrees(state.turret.pitchRate)}°/s`;
-    // The crosshair is the gun's: it fades while the head is turned away.
+    // The crosshair follows the gun's bore line on screen (web/tank-scene.ts),
+    // so a turned head simply sees it slide aside.
     const turned = state.turret.look;
     look.textContent =
       Math.abs(turned) < 0.02
         ? "正前方"
         : `${turned > 0 ? "右" : "左"} ${Math.round(Math.abs((turned * 180) / Math.PI))}°`;
-    if (sight)
-      sight.style.opacity = String(Math.max(0, 1 - Math.abs(turned) / 0.12));
+
     smoke.textContent = sightReadout(state, false);
     const contacts = state.intel.contacts;
     const visible = contacts.filter((enemy) => enemy.visible && enemy.hp > 0);

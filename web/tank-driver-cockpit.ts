@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { DRIVE, type TankState } from "./tank-core";
 import { DRIVER_VIEW } from "./tank-driver-view";
 import { DRIVING, ENGINE, TANK_RULES } from "./tank-settings";
+import { ArmMaterials, CrewArm } from "./tank-crew-arm";
 
 /**
  * The driver's compartment below the vision slit, seen from his seat: an
@@ -53,6 +54,8 @@ interface Lever {
   pivot: THREE.Group;
   pull: number;
   arm: Arm;
+  /** The modelled arm (muscled sleeve, gripping glove), once loaded. */
+  crew: CrewArm;
 }
 
 interface Pedal {
@@ -85,6 +88,7 @@ export class DriverCockpit {
   private rpm!: Needle;
   private hull!: Needle;
   private levers: Lever[] = [];
+  private armMaterials = new ArmMaterials();
   private pedals: Pedal[] = [];
   private warning!: THREE.MeshStandardMaterial;
   private engineRpm: number = ENGINE.idle;
@@ -224,6 +228,9 @@ export class DriverCockpit {
   }
 
   dispose() {
+    // The modelled arms share the loaded model; they leave before the rest.
+    for (const lever of this.levers) lever.crew.dispose();
+    this.armMaterials.dispose();
     this.root.traverse((o) => {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
@@ -605,18 +612,23 @@ export class DriverCockpit {
         new THREE.CylinderGeometry(0.038, 0.05, 1, 12),
         sleeve,
       );
+      // Elbows hang low and close in, so the forearms drop nearly
+      // straight down and leave the boots in view.
+      const pole = new THREE.Vector3(side * 0.35, -1, 0.35).normalize();
       this.levers.push({
         pivot,
         pull: 0,
         arm: {
           shoulder: new THREE.Vector3(side * 0.19, -0.33, 0.12),
-          // Elbows hang low and close in, so the forearms drop nearly
-          // straight down and leave the boots in view.
-          pole: new THREE.Vector3(side * 0.35, -1, 0.35).normalize(),
+          pole,
           upper,
           fore,
           hand,
         },
+        crew: new CrewArm(side, this.armMaterials, this.root, pole, {
+          lengths: { upper: UPPER_ARM, fore: FOREARM },
+          artOnly: true,
+        }),
       });
     }
   }
@@ -710,6 +722,25 @@ export class DriverCockpit {
     lever.pivot.rotation.x = LEVER_PULL * lever.pull;
     lever.pivot.updateMatrixWorld(true);
     const hand = lever.arm.hand;
+    const { crew } = lever;
+    if (crew.modelled) {
+      // The modelled glove closes round the rubber handle: knuckles forward,
+      // thumb up the lever, palm toward the driver's middle.
+      hand.visible = lever.arm.upper.visible = lever.arm.fore.visible = false;
+      this.root.updateMatrixWorld();
+      const toRoot = this.m.copy(this.root.matrixWorld).invert();
+      const centre = this.root.worldToLocal(
+        hand.localToWorld(new THREE.Vector3(0, -0.005, 0)),
+      );
+      const along = (x: number, y: number, z: number) =>
+        new THREE.Vector3(x, y, z)
+          .transformDirection(hand.matrixWorld)
+          .transformDirection(toRoot);
+      crew.shoulder.copy(lever.arm.shoulder);
+      crew.hold(centre, along(0, 0, -1), along(-crew.side, 0, 0), "grip");
+      crew.shape("grip");
+      return;
+    }
     // Wrist sits behind the fist, towards the driver.
     const wrist = hand.localToWorld(this.v.set(0, -0.035, 0.075));
     this.root.worldToLocal(wrist);

@@ -17,8 +17,12 @@ export interface PlayOptions {
   sample?: string;
   /** Recorded takes to prefer (`name` or `name-1`, `name-2`…); synthesis if none loaded. */
   prefer?: string;
+  /** Extra level for a preferred recording, to sit as loud as the synthesis it replaces. */
+  preferGain?: number;
   /** Route straight here instead of by kind and listener position. */
   destination?: AudioNode;
+  /** Play only this stretch of the recording, seconds; it fades out at the end. */
+  slice?: [from: number, to: number];
 }
 export type Play = (kind: OneShot, at: number, options?: PlayOptions) => void;
 
@@ -108,7 +112,11 @@ export class BattleSounds {
       const hp = this.enemyHp.get(t.id);
       if (hp !== undefined && hp > 0 && t.hp <= 0) {
         const p = place(t.x, t.z);
+        // The recorded roar of a tank going up (manifest "wreck-blast"),
+        // else the synthesis.
         play("cook-off", p.at, {
+          prefer: "wreck-blast",
+          preferGain: 1.7,
           world: true,
           gain: p.gain * 1.2,
           pan: p.pan,
@@ -130,7 +138,17 @@ export class BattleSounds {
             ? "ap-impact"
             : "smoke-pop",
         p.at,
-        { world: true, gain: p.gain * 1.2, pan: p.pan, lowpass: p.lowpass },
+        {
+          world: true,
+          gain: p.gain * 1.2,
+          pan: p.pan,
+          lowpass: p.lowpass,
+          // A recorded shell burst (manifest "explosion", "explosion-1"…,
+          // one picked at random) replaces the synthesis when listed.
+          ...(impact.shell === "he"
+            ? { prefer: "explosion", preferGain: 2.5 }
+            : {}),
+        },
       );
     }
     if (this.impacts.size > 64)
@@ -159,16 +177,11 @@ export class BattleSounds {
 
     // The loader's M2 is voiced round by round by TankVehicleAudio.
 
-    // Bow .30 cal: lighter and faster than the .50; deafening for the driver
-    // sitting beside it. Rounds glancing off armour whine away.
+    // The bow gun itself is voiced round by round by TankVehicleAudio, like
+    // the M2. Its rounds glancing off armour whine away.
     const bow = w.bow;
     if (bow) {
       for (const t of bow.tracers.filter((t) => t.id > this.bowShots)) {
-        play("mg", now, {
-          gain: listener.role === "driver" ? 0.6 : 0.4,
-          detune: 350 + (Math.random() - 0.5) * 120,
-          pan: listener.role === "driver" ? 0.35 : 0,
-        });
         if (t.hit) {
           const p = place(t.endX, t.endZ);
           play("ricochet", p.at, {
@@ -202,10 +215,14 @@ export class BattleSounds {
         const pan = (Math.random() - 0.5) * 1.4;
         for (let i = 0; i < salvo; i++)
           play("artillery", now + i * (0.4 + Math.random() * 0.9), {
+            // The recorded shell bursts, dulled and deepened by the miles.
+            prefer: "explosion",
+            preferGain: 2.5,
             world: true,
             gain: 0.22 + Math.random() * 0.22,
             pan: pan + (Math.random() - 0.5) * 0.2,
             lowpass: 700,
+            detune: -150 - Math.random() * 250,
           });
         this.nextArtillery = now + 9 + Math.random() * 18;
       }

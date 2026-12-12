@@ -1,11 +1,19 @@
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
-import { AIMING, DRIVING, ENGINE, MG_RULES } from "./tank-settings";
+import {
+  AIMING,
+  BOW_MG,
+  DRIVING,
+  ENGINE,
+  MG_RELOAD_MOTION,
+  MG_RULES,
+} from "./tank-settings";
 import { M2Voice, parseM2Burst, type M2Burst } from "./tank-m2-audio";
 import type { ShellType } from "./tank-weapons";
 import { BattleSounds, type PlayOptions } from "./tank-battle-audio";
 import { VARIANTS, renderOneShot, type OneShot } from "./tank-audio-synth";
 import { CrewChatter } from "./tank-crew-chatter";
+import { audioOutput, volume } from "./tank-volume";
 
 export interface TankAudioFrame {
   role: CrewRole;
@@ -63,7 +71,18 @@ const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
 interface Graph {
   master: GainNode;
+  /** Weapons, impacts and explosions, at the player's combat volume. */
+  combat: GainNode;
+  /** Engine, tracks, turret drive and wind, at the vehicle volume. */
+  machine: GainNode;
+  /** The crew's recorded call-outs, at the voice volume. */
+  voiceLevel: GainNode;
+  /** Hull muffling for combat sounds. */
   cabin: BiquadFilterNode;
+  /** The same muffling for the vehicle's own noise. */
+  machineCabin: BiquadFilterNode;
+  /** The bow gun, panned toward the ball mount for the driver beside it. */
+  bowPan: StereoPannerNode;
   space: ConvolverNode;
   spaceSend: GainNode;
   wind: GainNode;
@@ -111,10 +130,13 @@ export class TankVehicleAudio {
     speed: 0,
     shots: 0,
     mgShots: 0,
+    bowShots: 0,
     chamber: "empty" as TankState["weapon"]["chamber"],
     mode: "loading" as TankState["weapon"]["mode"],
     step: 0,
     failed: false,
+    /** When the M2's belt change under way ends; 0 if none. */
+    reload: 0,
   };
   private load = 0;
   private strain = 0;
@@ -134,6 +156,7 @@ export class TankVehicleAudio {
   /** The M2 burst recording, sliced round by round (public/audio/mg-burst.wav). */
   private m2Burst?: M2Burst;
   private m2?: M2Voice;
+  private bow?: M2Voice;
   /** Recorded engine layers; they belong to the current graph. */
   private cruise?: { source: AudioBufferSourceNode; gain: GainNode };
   private runUp?: {
@@ -167,6 +190,7 @@ export class TankVehicleAudio {
 
   stop() {
     this.m2?.stop();
+    this.bow?.stop();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     this.chatter.stop();
@@ -214,6 +238,7 @@ export class TankVehicleAudio {
     const graph = (this.graph ??= this.build(audio));
     const now = audio.currentTime;
     this.m2Voice()?.heartbeat(state.time, now);
+    this.bowVoice()?.heartbeat(state.time, now);
     const w = state.weapon;
     const outside = frame.role === "loader" && w.mode === "machine-gun";
     this.outside = outside;
@@ -230,6 +255,16 @@ export class TankVehicleAudio {
     );
     // Closed hatches cut the highs; a loader up on the machine gun hears the open field.
     graph.cabin.frequency.setTargetAtTime(outside ? 15000 : 2600, now, 0.12);
+    graph.machineCabin.frequency.setTargetAtTime(
+      outside ? 15000 : 2600,
+      now,
+      0.12,
+    );
+    // The player's volume per part, eased so a dragged slider never clicks.
+    const volumes = volume();
+    graph.combat.gain.setTargetAtTime(volumes.combat, now, 0.05);
+    graph.machine.gain.setTargetAtTime(volumes.vehicle, now, 0.05);
+    graph.voiceLevel.gain.setTargetAtTime(volumes.voice, now, 0.05);
     graph.spaceSend.gain.setTargetAtTime(outside ? 0.55 : 0.06, now, 0.12);
     // Wind over the hull: barely there behind armour, a steady gust outside.
     graph.wind.gain.setTargetAtTime(outside ? 0.09 : 0.012, now, 0.3);
@@ -291,7 +326,7 @@ export class TankVehicleAudio {
     this.play("starter", now, {
       sample: "engine-start",
       gain: ENGINE_TAKE.start,
-      destination: this.graph!.cabin,
+      destination: this.graph!.machineCabin,
       detune: 0,
     });
     this.ignitionAt = now + ENGINE_TAKE.catchAt;
@@ -346,7 +381,7 @@ export class TankVehicleAudio {
       source.buffer = runUpTake;
       const gain = context.createGain();
       gain.gain.value = ENGINE_TAKE.runUp;
-      source.connect(gain).connect(graph.cabin);
+      source.connect(gain).connect(graph.machineCabin);
       source.start(now, ENGINE_TAKE.runUpFrom);
       source.onended = () => gain.disconnect();
       this.runUp = {
@@ -380,7 +415,7 @@ export class TankVehicleAudio {
       source.loop = true;
       const gain = context.createGain();
       gain.gain.value = 0;
-      source.connect(gain).connect(graph.cabin);
+      source.connect(gain).connect(graph.machineCabin);
       source.start(now, Math.random() * loop.duration);
       graph.sources.push(source);
       this.cruise = { source, gain };
@@ -410,10 +445,12 @@ export class TankVehicleAudio {
       speed: state.tank.speed,
       shots: w.shotsFired,
       mgShots: w.mg.shots,
+      bowShots: w.bow?.shots ?? 0,
       chamber: w.chamber,
       mode: w.mode,
       step: Math.floor(w.loadProgress * 4),
       failed: state.battle.failed,
+      reload: w.mg.belt?.reloadUntil ?? 0,
     };
   }
 
@@ -549,8 +586,10 @@ export class TankVehicleAudio {
     }
 
     // Hydraulic turret traverse: pump whine rises with speed, gears chatter.
+    // The motor turns the turret on its ring, so holding it on its bearing
+    // while the hull turns under it drives the motor too.
     const traverse = running
-      ? clamp01(Math.abs(turret.yawRate) / AIMING.maxYawRate)
+      ? clamp01(Math.abs(turret.yawRate - tank.turnRate) / AIMING.maxYawRate)
       : 0;
     const r = graph.turret;
     r.whine.frequency.setTargetAtTime(150 + 330 * traverse, now, 0.06);
@@ -598,10 +637,13 @@ export class TankVehicleAudio {
     }
     const rounds = w.mg.shots - this.last.mgShots;
     if (rounds > 0) this.m2Rounds(Math.min(rounds, 4), outside, now);
+    const bowRounds = (w.bow?.shots ?? 0) - this.last.bowShots;
+    if (bowRounds > 0)
+      this.bowRounds(Math.min(bowRounds, 4), role, outside, now);
     // Up on the M2 the loader racks the retracting slide twice to chamber a round.
     if (w.mode === "machine-gun" && this.last.mode !== "machine-gun") {
       const graph = this.graph!;
-      const destination = outside ? graph.master : graph.cabin;
+      const destination = outside ? graph.combat : graph.cabin;
       if (this.recorded.get("mg-charge"))
         this.play("handle", now, {
           sample: "mg-charge",
@@ -612,6 +654,16 @@ export class TankVehicleAudio {
       else
         for (const at of [0.15, 0.44, 1.02, 1.32])
           this.play("handle", now + at, { gain: 0.6, destination });
+    }
+    // A fresh belt going into the M2: each of its sounds is cued as its
+    // moment comes up on the shared clock, so a pause holds the rest back.
+    const reloadUntil = w.mg.belt?.reloadUntil ?? 0;
+    if (reloadUntil > 0) {
+      const start = reloadUntil - MG_RULES.reload;
+      // Its first frame cues everything up to now, early sounds included.
+      const from =
+        reloadUntil === this.last.reload ? this.last.time - start : -Infinity;
+      this.m2Reload(from, state.time - start, outside, now);
     }
     // The semi-automatic breech throws the case when the ejection completes.
     if (this.last.chamber === "ejecting" && w.chamber !== "ejecting") {
@@ -632,6 +684,52 @@ export class TankVehicleAudio {
     }
   }
 
+  /**
+   * A fresh belt going into the M2, between `from` and `to` seconds after it
+   * began, in step with the loader's hands (MG_RELOAD_MOTION): the feed cover
+   * unlatched, the belt dragged up out of the can, the cover banged shut on
+   * it, then one pull of the slide, the first of the recorded pair.
+   */
+  private m2Reload(from: number, to: number, outside: boolean, now: number) {
+    const graph = this.graph!;
+    const destination = outside ? graph.combat : graph.cabin;
+    const { grab, cover, pull, release } = MG_RELOAD_MOTION;
+    const ahead = 0.1;
+    const cue = (at: number, kind: OneShot, options: PlayOptions) => {
+      // Each sound is scheduled once, a moment ahead; one long past is dropped.
+      if (at - ahead > from && at - ahead <= to && at >= to - 0.05)
+        this.play(kind, now + at - to, { destination, ...options });
+    };
+    const level = outside ? 1 : 0.5;
+    cue(0.02, "clunk", { gain: 0.5 * level, detune: 700 });
+    cue(grab, "rack", { gain: 0.55 * level, detune: 350 });
+    cue(cover, "breech", { gain: 0.5 * level, detune: 800 });
+    if (this.recorded.get("mg-charge"))
+      // The recording's first pull starts 0.12 s in; it is quiet again by 0.85.
+      cue(pull - 0.12, "handle", {
+        sample: "mg-charge",
+        slice: [0, 0.85],
+        gain: outside ? 0.95 : 0.45,
+        detune: 0,
+      });
+    else {
+      cue(pull + 0.03, "handle", { gain: 0.6 });
+      cue(release + 0.02, "handle", { gain: 0.6 });
+    }
+  }
+
+  /**
+   * The gunner's own shot, cued by TankMechanicalAudio on the frame it is
+   * accepted: the recorded report the rest of the crew hear. False until the
+   * recording and the audio graph are ready.
+   */
+  gunnerShot() {
+    if (!this.graph || !this.context || !this.recorded.get("cannon"))
+      return false;
+    this.cannon(this.outside, this.context.currentTime);
+    return true;
+  }
+
   private cannon(outside: boolean, now: number) {
     const graph = this.graph!;
     if (this.recorded.get("cannon")) {
@@ -640,7 +738,7 @@ export class TankVehicleAudio {
       this.play("cannon", now, {
         sample: "cannon",
         gain: outside ? 1.15 : 1,
-        destination: graph.master,
+        destination: graph.combat,
       });
       if (outside)
         this.play("cannon", now, {
@@ -651,11 +749,11 @@ export class TankVehicleAudio {
       this.play("cannon", now, {
         gain: 0.9,
         lowpass: 240,
-        destination: graph.master,
+        destination: graph.combat,
       });
     } else if (outside) {
       // Head out of the hatch: full crack plus the countryside answering back.
-      this.play("cannon", now, { gain: 1.6, destination: graph.master });
+      this.play("cannon", now, { gain: 1.6, destination: graph.combat });
       this.play("cannon", now, { gain: 0.9, destination: graph.space });
     } else this.play("cannon", now, { gain: 1.6 });
     this.play("rattle", now + 0.05, { gain: 0.4 });
@@ -704,7 +802,8 @@ export class TankVehicleAudio {
     source.buffer = buffer;
     source.detune.value = options.detune ?? (Math.random() - 0.5) * 60;
     const level = context.createGain();
-    level.gain.value = options.gain ?? 1;
+    level.gain.value =
+      (options.gain ?? 1) * (preferred ? (options.preferGain ?? 1) : 1);
     const nodes: AudioNode[] = [source, level];
     let tail: AudioNode = source.connect(level);
     if (options.lowpass) {
@@ -722,13 +821,20 @@ export class TankVehicleAudio {
       nodes.push(pan);
     }
     if (options.destination) tail.connect(options.destination);
-    else if (INTERIOR.has(kind)) tail.connect(graph.master);
+    else if (INTERIOR.has(kind)) tail.connect(graph.combat);
     else if (options.world && this.outside) {
-      tail.connect(graph.master);
+      tail.connect(graph.combat);
       // A recording already rings with the field it was made in.
       if (!preferred) tail.connect(graph.space);
     } else tail.connect(graph.cabin);
-    source.start(Math.max(context.currentTime, at));
+    const start = Math.max(context.currentTime, at);
+    if (options.slice) {
+      const [from, to] = options.slice;
+      const length = to - from;
+      level.gain.setValueAtTime(level.gain.value, start + length - 0.03);
+      level.gain.linearRampToValueAtTime(0, start + length);
+      source.start(start, from, length);
+    } else source.start(start);
     source.onended = () => {
       for (const node of nodes) node.disconnect();
     };
@@ -741,6 +847,48 @@ export class TankVehicleAudio {
     return this.m2;
   }
 
+  /** The same recording for the bow gun, on its own cadence. */
+  private bowVoice() {
+    if (!this.m2Burst || !this.context) return undefined;
+    if (this.bow?.context !== this.context)
+      this.bow = new M2Voice(this.context, this.m2Burst, BOW_MG.interval);
+    return this.bow;
+  }
+
+  /**
+   * The driver's bow gun voiced like the roof M2, from the same recording on
+   * its own faster cadence; no charging and no belt changes. Its receiver is
+   * inside the hull, so the crew hear it unfiltered: loudest for the driver,
+   * off to his right, and from the front for a loader up in the hatch.
+   */
+  private bowRounds(
+    count: number,
+    role: CrewRole,
+    outside: boolean,
+    now: number,
+  ) {
+    const graph = this.graph!;
+    const driver = role === "driver";
+    graph.bowPan.pan.setValueAtTime(driver ? 0.35 : 0, now);
+    const level = driver ? 0.95 : outside ? 0.5 : 0.6;
+    const voice = this.bowVoice();
+    if (!voice) {
+      for (let i = 0; i < count; i++)
+        this.play("m2", now + i * BOW_MG.interval, {
+          gain: level,
+          destination: graph.bowPan,
+        });
+      return;
+    }
+    for (const at of voice.fire(count, now, graph.bowPan, level))
+      this.play("m2", at, {
+        gain: 0.55 * level,
+        lowpass: 200,
+        detune: -200,
+        destination: graph.bowPan,
+      });
+  }
+
   /**
    * The loader's M2, round by round from the burst recording, on the gun's
    * own cadence; a low thump under each report gives it weight in the chest.
@@ -748,7 +896,7 @@ export class TankVehicleAudio {
    */
   private m2Rounds(count: number, outside: boolean, now: number) {
     const graph = this.graph!;
-    const out = outside ? graph.master : graph.cabin;
+    const out = outside ? graph.combat : graph.cabin;
     const voice = this.m2Voice();
     if (!voice) {
       for (let i = 0; i < count; i++)
@@ -834,19 +982,32 @@ export class TankVehicleAudio {
     limiter.curve = ceiling();
     // No oversampling: its resampling filter rings past full scale on clamped peaks.
     limiter.oversample = "none";
-    limiter.connect(context.destination);
+    // Through the player's master volume, after the ceiling, so turning the
+    // game down never changes how the mix itself is limited.
+    limiter.connect(audioOutput(context));
     const master = gain(0);
     // The ceiling curve spans ±2 over WebAudio's ±1 input, so halve first.
     master.connect(gain(0.5)).connect(limiter);
+    const volumes = volume();
+    const combat = gain(volumes.combat);
+    combat.connect(master);
+    const machine = gain(volumes.vehicle);
+    machine.connect(master);
+    const voiceLevel = gain(volumes.voice);
+    voiceLevel.connect(master);
     const cabin = filter("lowpass", 2600, 0.5);
-    cabin.connect(master);
+    cabin.connect(combat);
+    const machineCabin = filter("lowpass", 2600, 0.5);
+    machineCabin.connect(machine);
+    const bowPan = context.createStereoPanner();
+    bowPan.connect(combat);
     const space = context.createConvolver();
     const ir = renderOneShot("outdoor-space", context.sampleRate);
     const irBuffer = context.createBuffer(1, ir.length, context.sampleRate);
     irBuffer.copyToChannel(ir, 0);
     space.buffer = irBuffer;
     const spaceSend = gain(0.06);
-    space.connect(spaceSend).connect(master);
+    space.connect(spaceSend).connect(combat);
     // Crew intercom: narrow band, slightly overdriven.
     const voiceHigh = filter("highpass", 320);
     const voiceLow = filter("lowpass", 3300);
@@ -856,7 +1017,7 @@ export class TankVehicleAudio {
       .connect(voiceLow)
       .connect(voiceGrit)
       .connect(gain(1.1))
-      .connect(master);
+      .connect(voiceLevel);
 
     const white = start(this.noise(context, false));
     const whiteB = start(this.noise(context, false));
@@ -879,25 +1040,25 @@ export class TankVehicleAudio {
     const pulsed = gain(0.55);
     firing.connect(gain(0.5)).connect(pulsed.gain);
     white.connect(exhaust).connect(pulsed).connect(drive);
-    drive.connect(shaper).connect(tone).connect(level).connect(cabin);
+    drive.connect(shaper).connect(tone).connect(level).connect(machineCabin);
     const fan = filter("bandpass", 600, 5);
     const fanLevel = gain(0);
-    whiteB.connect(fan).connect(fanLevel).connect(cabin);
+    whiteB.connect(fan).connect(fanLevel).connect(machineCabin);
 
     // Tracks: ground rumble, gravel grind and the turning squeal.
     const rumble = gain(0);
-    brown.connect(filter("lowpass", 150)).connect(rumble).connect(cabin);
+    brown.connect(filter("lowpass", 150)).connect(rumble).connect(machineCabin);
     const grind = gain(0);
     whiteB
       .connect(filter("bandpass", 480, 1.2))
       .connect(grind)
-      .connect(cabin);
+      .connect(machineCabin);
     const squealBand = filter("bandpass", 2300, 14);
     const wobble = start(context.createOscillator());
     wobble.frequency.value = 2.7;
     wobble.connect(gain(220)).connect(squealBand.frequency);
     const squeal = gain(0);
-    white.connect(squealBand).connect(squeal).connect(cabin);
+    white.connect(squealBand).connect(squeal).connect(machineCabin);
 
     // Turret: hydraulic pump whine and gear-train chatter.
     const whine = start(context.createOscillator());
@@ -908,7 +1069,7 @@ export class TankVehicleAudio {
     whine.connect(whineBand);
     whineHigh.connect(gain(0.25)).connect(whineBand);
     const whineLevel = gain(0);
-    whineBand.connect(whineLevel).connect(cabin);
+    whineBand.connect(whineLevel).connect(machineCabin);
     const gearRate = start(context.createOscillator());
     gearRate.type = "square";
     const gated = gain(0.5);
@@ -918,7 +1079,7 @@ export class TankVehicleAudio {
       .connect(filter("bandpass", 1150, 1.6))
       .connect(gated)
       .connect(gearLevel)
-      .connect(cabin);
+      .connect(machineCabin);
 
     const gust = gain(0.5);
     const gustSlow = start(context.createOscillator());
@@ -932,12 +1093,17 @@ export class TankVehicleAudio {
       .connect(filter("lowpass", 520, 0.6))
       .connect(gust)
       .connect(wind)
-      .connect(master);
+      .connect(machine);
 
     void this.loadRecorded(context);
     return {
       master,
+      combat,
+      machine,
+      voiceLevel,
       cabin,
+      machineCabin,
+      bowPan,
       space,
       spaceSend,
       wind,

@@ -122,6 +122,11 @@ export class VehicleModel {
   readonly turret = new THREE.Group();
   readonly elevation = new THREE.Group();
   readonly muzzle = new THREE.Group();
+  /**
+   * The Sherman's .50 on the turret roof ("roof_m2"), grouped so the scene
+   * can hide it while the loader works his own first-person gun.
+   */
+  readonly roofGun = new THREE.Group();
   private art?: TankArt;
   private fallback?: ProceduralVehicle;
   private paint?: THREE.MeshStandardMaterial;
@@ -144,6 +149,7 @@ export class VehicleModel {
   ) {
     this.root.add(this.turret);
     this.turret.add(this.elevation);
+    this.turret.add(this.roofGun);
     this.elevation.add(this.muzzle);
     if (softwareRendering()) this.adopt(null);
     else if (ready.has(kind)) this.adopt(ready.get(kind)!);
@@ -197,6 +203,8 @@ export class VehicleModel {
     const muzzleNode = tank.getObjectByName("muzzle");
     adoptPivot(turretNode, this.turret, elevationNode);
     adoptPivot(elevationNode, this.elevation, muzzleNode);
+    for (const child of [...this.turret.children])
+      if (/^roof_m2(_lod1)?$/.test(child.name)) this.roofGun.add(child);
     if (muzzleNode) this.muzzle.position.copy(muzzleNode.position);
     const links: THREE.Mesh[] = [];
     for (const child of [...tank.children]) {

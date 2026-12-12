@@ -351,6 +351,13 @@
       "public/art/weapons/m2hb.glb"
     ]
   },
+  "generated_crew": {
+    "note": "Original crew figures for the first-person views: the gloved arms (tools/blender/crew_hands.py) and the gunner in the commander's hatch seen from the roof (tools/blender/crew_commander.py, head sculpted as a signed-distance field in tools/blender/sdf.py). Baked from procedural node graphs with no image inputs; only the baked GLB atlases are shipped.",
+    "outputs": [
+      "public/art/crew/hands.glb",
+      "public/art/crew/commander.glb"
+    ]
+  },
   "generated_fx": {
     "note": "Original effect sprite atlases (ray-marched noise smoke, fireball flipbook, flash petals, sparks, earth clods) rendered with numpy by tools/fx/make_fx_textures.py; no external inputs.",
     "outputs": [
