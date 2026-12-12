@@ -115,10 +115,10 @@ static void build_puff(int index) {
   int lobes = 6 + (int)(rnd() * 3);
   for (int i = 0; i < lobes; i++) {
     /* Lobes crowd toward the top: smoke rolls up and over itself. */
-    cx[i] = (rnd() - 0.5f) * 0.7f;
-    cy[i] = (rnd() - 0.6f) * 0.55f;
-    cz[i] = (rnd() - 0.5f) * 0.5f;
-    cr[i] = 0.2f + rnd() * 0.17f;
+    cx[i] = (rnd() - 0.5f) * 0.6f;
+    cy[i] = (rnd() - 0.6f) * 0.48f;
+    cz[i] = (rnd() - 0.5f) * 0.45f;
+    cr[i] = 0.17f + rnd() * 0.15f;
   }
   float ox = rnd() * 50, oy = rnd() * 50, oz = rnd() * 50;
 #pragma omp parallel for schedule(dynamic, 4)
@@ -143,7 +143,7 @@ static void build_puff(int index) {
         float qx = px + 0.22f * wx, qy = py + 0.22f * wy, qz = pz;
         float big = billow(qx * 2.6f + ox, qy * 2.6f + oy, qz * 2.6f + oz, 4);
         float fine = billow(qx * 7.5f + oz, qy * 7.5f + ox, qz * 7.5f + oy, 4);
-        float s = sdf - 0.44f * big - 0.11f * fine;
+        float s = sdf - 0.4f * big - 0.11f * fine;
         float wisp = fbm(px * 11 + oy, py * 11 + oz, pz * 11 + ox, 3);
         float d = smooth(0.035f, -0.06f, s + 0.035f * wisp);
         /* Denser cores, thinner skins; fade before the cell edge. */
@@ -180,7 +180,7 @@ static void blur_axis(float *dst, const float *src, int axis, int radius) {
 }
 
 static void light_puff(void) {
-  const float sigma = 13.0f, dy = 2.0f / N;
+  const float sigma = 10.0f, dy = 2.0f / N;
   /* Toward a high sun (rows decreasing) and toward a fire below. */
 #pragma omp parallel for schedule(static)
   for (int z = 0; z < N; z++)
@@ -218,7 +218,7 @@ static float sample(const float *v, float x, float y, float z) {
 
 /* Front-to-back march toward the viewer; grey shade with straight alpha. */
 static void render_puff(float *out, int fromBelow) {
-  const float sigma = 13.0f, step = 2.0f / N;
+  const float sigma = 10.0f, step = 2.0f / N;
 #pragma omp parallel for schedule(dynamic, 8)
   for (int row = 0; row < CELL; row++)
     for (int col = 0; col < CELL; col++) {
@@ -234,7 +234,7 @@ static void render_puff(float *out, int fromBelow) {
         if (!fromBelow) {
           float sun = sample(shadowTop, gx, gy, (float)k);
           /* soft multiple scattering: deep smoke still gets some light */
-          lit = 0.1f + 0.26f * occluded + 0.78f * powf(sun, 0.65f) + 0.1f * sun * sun;
+          lit = 0.2f + 0.26f * occluded + 0.7f * powf(sun, 0.6f) + 0.08f * sun * sun;
         } else {
           float fire = sample(shadowBottom, gx, gy, (float)k);
           lit = 0.06f + 0.18f * occluded + 0.95f * powf(fire, 0.85f);

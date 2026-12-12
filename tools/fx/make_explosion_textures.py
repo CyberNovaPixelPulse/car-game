@@ -78,7 +78,11 @@ def main():
     smoke[0:512, 1024:1536] = old[0:512, 1024:1536]  # dirt clods
     for i in range(16):
         r, c = divmod(i, 4)
-        smoke[r * 256:(r + 1) * 256, c * 256:(c + 1) * 256] = to8(bleed(puffs[i]))
+        # Lift the shadows toward the old puffs' brightness: every smoke in the
+        # game (exhaust, dust, gun smoke) shares these cells and its tint.
+        tile = puffs[i].copy()
+        tile[..., :3] = tile[..., :3] ** 0.72
+        smoke[r * 256:(r + 1) * 256, c * 256:(c + 1) * 256] = to8(bleed(tile))
     for i in range(4):
         r, c = divmod(i, 2)
         smoke[r * 256:(r + 1) * 256, 1536 + c * 256:1536 + (c + 1) * 256] = to8(bleed(puffs[16 + i]))

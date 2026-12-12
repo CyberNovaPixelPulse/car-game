@@ -1491,7 +1491,7 @@ export class BattleEffects {
         ).multiplyScalar(Math.sqrt(s)),
         life: random(1.1, 1.8),
         size: [random(3, 4.5) * s * big, random(7, 9) * s * big],
-        from: [1.9, 0.85, 0.38, 0.85],
+        from: [1.55, 0.66, 0.27, 0.85],
         to: [0.22, 0.19, 0.17, 0],
         drag: 2.6,
         gravity: -1.5,
