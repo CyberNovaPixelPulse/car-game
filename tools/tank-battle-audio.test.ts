@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BattleSounds, type PlayOptions } from "../web/tank-battle-audio.ts";
 import type { OneShot } from "../web/tank-audio-synth.ts";
+import { wreckOf } from "../web/tank-wreck.ts";
 
 function field(time: number) {
   return {
@@ -79,5 +80,43 @@ test("armour-piercing and smoke rounds keep their own sounds", () => {
       ["ap-impact", undefined],
       ["smoke-pop", undefined],
     ],
+  );
+});
+
+test("a wreck's rounds cook off with muffled thumps on the same schedule its hatches flare", () => {
+  const sounds = new BattleSounds();
+  const state = field(1);
+  sounds.remember(state as never);
+  const plays: { kind: OneShot; options: PlayOptions; time: number }[] = [];
+  const hear = () =>
+    sounds.present(
+      state as never,
+      { role: "gunner", outside: false },
+      state.time,
+      (kind, _at, options = {}) =>
+        plays.push({ kind, options, time: state.time }),
+    );
+  state.time = 1.1;
+  state.weapon.targets[0].hp = 0;
+  hear();
+  assert.equal(
+    plays.filter((p) => p.options.prefer === "wreck-blast").length,
+    1,
+  );
+  for (let t = 1.1; t < 90; t += 1 / 30) {
+    state.time = t;
+    hear();
+  }
+  const pops = plays.filter((p) => p.kind === "cook-off" && p.options.slice);
+  const schedule = wreckOf(7).cookOffs;
+  assert.equal(pops.length, schedule.length);
+  pops.forEach((p, i) => {
+    assert.ok(Math.abs(p.time - 1.1 - schedule[i].at) < 0.05);
+    assert.ok(p.options.world);
+    assert.ok((p.options.lowpass ?? Infinity) <= 2600, "muffled by the hull");
+  });
+  // The one that goes up hard is heard as a deep bang too.
+  assert.ok(
+    plays.some((p) => p.kind === "explosion" && p.options.lowpass! <= 900),
   );
 });

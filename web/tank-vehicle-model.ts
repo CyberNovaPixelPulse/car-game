@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { ProceduralVehicle, type Kind } from "./tank-vehicle-procedural";
-import { weather, weatherSeed } from "./tank-weathering";
+import { burn, weather, weatherSeed } from "./tank-weathering";
 
 export { buildBrowning } from "./tank-vehicle-procedural";
 
@@ -327,10 +327,19 @@ export class VehicleModel {
     if (this.condition?.key === key) return;
     this.condition = { alive, warning, key };
     if (!this.paint) return;
-    this.paint.emissive.setHex(alive ? (warning ? 0x39200b : 0) : 0x080603);
-    // A burnt-out wreck keeps its baked detail, only darkened.
-    if (alive) this.paint.color.copy(this.paintColor);
-    else this.paint.color.copy(this.paintColor).multiplyScalar(0.32);
+    this.paint.emissive.setHex(alive && warning ? 0x39200b : 0);
+    this.paint.color.copy(this.paintColor);
+    // A wreck chars as it burns (setBurn); a live tank is unburnt.
+    if (alive) burn(this.paint, 0, 0);
+  }
+
+  /**
+   * A knocked-out tank's paint charring as it burns, 0–1, and its embers
+   * glowing, 0–1 (tank-wreck.ts charLevel and heatLevel).
+   */
+  setBurn(charred: number, heat: number) {
+    if (this.fallback) return;
+    if (this.paint) burn(this.paint, charred, heat);
   }
 
   dispose() {

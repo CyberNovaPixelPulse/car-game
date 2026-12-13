@@ -24,6 +24,7 @@ import {
   BOW_FIRE,
   BOW_AIM_KEYS,
   stepMachineGun,
+  withinArc,
   stepBowGun,
 } from "./tank-machine-gun";
 import type { CrewRole } from "./crew";
@@ -383,14 +384,17 @@ export class TankCore implements GameCore<TankState> {
       battlefield.terrain,
     );
     if (w.mode === "machine-gun" && loaderCanWork(w, this.state.time)) {
-      w.mg.yaw =
+      // Swung against a stop it goes no further.
+      w.mg.yaw = withinArc(
         (w.mg.yaw +
           (Number(Boolean(loaderKeys & DRIVE.right)) -
             Number(Boolean(loaderKeys & DRIVE.left))) *
             dt *
             MG_AIMING.yawSpeed +
           Math.PI * 2) %
-        (Math.PI * 2);
+          (Math.PI * 2),
+        this.state.turret.yaw,
+      ).yaw;
       w.mg.pitch = Math.max(
         MG_AIMING.minPitch,
         Math.min(
@@ -495,6 +499,12 @@ export class TankCore implements GameCore<TankState> {
     );
     turret.yaw =
       (turret.yaw + turret.yawRate * dt + Math.PI * 2) % (Math.PI * 2);
+    // The roof gun rides on the turret: a traverse that brings a stop round
+    // to it pushes it along.
+    this.state.weapon.mg.yaw = withinArc(
+      this.state.weapon.mg.yaw,
+      turret.yaw,
+    ).yaw;
     turret.pitch = Math.max(
       AIMING.minPitch,
       Math.min(AIMING.maxPitch, turret.pitch + turret.pitchRate * dt),

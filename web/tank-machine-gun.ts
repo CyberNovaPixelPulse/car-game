@@ -1,6 +1,6 @@
 import { terrainSegmentHit, type TerrainHeightGrid } from "./tank-terrain";
 import { cannonWorldPose, hullPoint, type HullPose } from "./tank-world-pose";
-import { MG_RULES, BOW_MG, FIRING_FEEDBACK } from "./tank-settings";
+import { MG_AIMING, MG_RULES, BOW_MG, FIRING_FEEDBACK } from "./tank-settings";
 import {
   nearestHostileHit,
   loaderCanWork,
@@ -16,6 +16,33 @@ export const BOW_AIM = { up: 256, down: 512, left: 1024, right: 2048 } as const;
 export const BOW_AIM_KEYS =
   BOW_AIM.up | BOW_AIM.down | BOW_AIM.left | BOW_AIM.right;
 export { MG_RULES } from "./tank-settings";
+/**
+ * Keep the roof gun inside its 270° of traverse (MG_AIMING.arc either side
+ * of the turret's front). Both bearings are on the hull, radians; the gun
+ * comes back in [0, 2π), and `stop` says which stop it is held against:
+ * -1 the left, 1 the right, 0 neither. The turret traversing into a stop
+ * carries the gun round with it.
+ */
+export function withinArc(gunYaw: number, turretYaw: number) {
+  const off = Math.atan2(
+    Math.sin(gunYaw - turretYaw),
+    Math.cos(gunYaw - turretYaw),
+  );
+  const stop = off > MG_AIMING.arc ? 1 : off < -MG_AIMING.arc ? -1 : 0;
+  if (!stop) return { yaw: gunYaw, stop };
+  const yaw = turretYaw + stop * MG_AIMING.arc;
+  return { yaw: ((yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), stop };
+}
+
+/** Which stop the roof gun is resting against, if any: -1 left, 1 right, 0 neither. */
+export function gunAtStop(gunYaw: number, turretYaw: number) {
+  const off = Math.atan2(
+    Math.sin(gunYaw - turretYaw),
+    Math.cos(gunYaw - turretYaw),
+  );
+  return Math.abs(off) >= MG_AIMING.arc - 1e-3 ? Math.sign(off) : 0;
+}
+
 /** Where the loader's eye is on the roof (loaderEye) and the gun's world bearing and elevation. */
 interface Pose {
   x: number;

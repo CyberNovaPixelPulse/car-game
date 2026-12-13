@@ -42,6 +42,13 @@ export const MG_AIMING = {
   pitchSpeed: 0.6,
   minPitch: -0.6,
   maxPitch: 0.8,
+  /**
+   * The roof pintle traverses 270°: this far either side of the turret's
+   * front, radians. The quarter straight back is dead ground for it; to fire
+   * there the loader would have to stand forward on the turret roof among
+   * the hatches.
+   */
+  arc: (Math.PI * 3) / 4,
 } as const;
 export const JAM_RULES = {
   chance: 0.25,

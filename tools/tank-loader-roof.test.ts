@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import { COMMANDER_HATCH, battleView } from "../web/tank-battle-view";
-import { TankCore } from "../web/tank-core";
-import { MG_FIRE } from "../web/tank-machine-gun";
+import { AIM, DRIVE, TankCore } from "../web/tank-core";
+import { MG_FIRE, gunAtStop } from "../web/tank-machine-gun";
+import { MG_AIMING } from "../web/tank-settings";
 import { MODE } from "../web/tank-weapons";
 import {
   LOADER_ROOF,
@@ -117,4 +118,67 @@ test("the host traces the roof gun's rounds from the loader's eye on the roof", 
   );
   // Up on the roof: half a metre over the pintle, standing behind it.
   assert.ok(eye.y > 3.3 && eye.y < 3.6);
+});
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function onTheRoof() {
+  const core = new TankCore((participant) =>
+    participant === 2 ? "loader" : "gunner",
+  );
+  core.start({ participants: [2, 1], seed: 1000, practice: true });
+  core.action(2, MODE);
+  const state = core.view();
+  const off = () => wrap(state.weapon.mg.yaw - state.turret.yaw);
+  /** Step in small ticks, never letting the gun into the dead quarter. */
+  const run = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 0.05) {
+      core.step(0.05);
+      assert.ok(Math.abs(off()) <= MG_AIMING.arc + 1e-9);
+    }
+  };
+  return { core, state, off, run };
+}
+
+test("the roof gun traverses 270°, held at stops 135° either side of the turret's front", () => {
+  const { core, state, off, run } = onTheRoof();
+  assert.equal(MG_AIMING.arc, (Math.PI * 3) / 4);
+  core.input(2, DRIVE.right);
+  run(4);
+  assert.ok(Math.abs(off() - MG_AIMING.arc) < 1e-9, "against the right stop");
+  assert.equal(gunAtStop(state.weapon.mg.yaw, state.turret.yaw), 1);
+  // Back round past the front to the other stop; it never swings through the back.
+  core.input(2, DRIVE.left);
+  run(7);
+  assert.ok(Math.abs(off() + MG_AIMING.arc) < 1e-9, "against the left stop");
+  assert.equal(gunAtStop(state.weapon.mg.yaw, state.turret.yaw), -1);
+  core.input(2, DRIVE.right);
+  run(0.5);
+  assert.equal(gunAtStop(state.weapon.mg.yaw, state.turret.yaw), 0);
+  assert.ok(state.weapon.mg.yaw >= 0 && state.weapon.mg.yaw < Math.PI * 2);
+});
+
+test("the turret traversing a stop onto the roof gun carries it round", () => {
+  const { core, state, off, run } = onTheRoof();
+  core.input(2, DRIVE.right);
+  run(4);
+  core.input(2, 0);
+  const gun = state.weapon.mg.yaw;
+  const turret = state.turret.yaw;
+  // Traversed right, the stop moves away: the gun keeps its bearing.
+  core.input(1, AIM.right);
+  run(1);
+  core.input(1, 0);
+  run(1);
+  assert.ok(Math.abs(wrap(state.weapon.mg.yaw - gun)) < 1e-9);
+  assert.ok(off() < MG_AIMING.arc - 0.3);
+  // Traversed back left past where it started, the stop comes round and
+  // pushes the gun ahead of it.
+  core.input(1, AIM.left);
+  run(4);
+  core.input(1, 0);
+  run(1);
+  assert.ok(wrap(state.turret.yaw - turret) < -1, "the turret went well left");
+  assert.ok(Math.abs(off() - MG_AIMING.arc) < 1e-9, "the gun rides the stop");
+  assert.ok(wrap(state.weapon.mg.yaw - gun) < -0.5);
 });

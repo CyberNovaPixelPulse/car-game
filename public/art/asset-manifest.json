@@ -352,10 +352,9 @@
     ]
   },
   "generated_crew": {
-    "note": "Original crew figures for the first-person views: the gloved arms (tools/blender/crew_hands.py) and the gunner in the commander's hatch seen from the roof (tools/blender/crew_commander.py, head sculpted as a signed-distance field in tools/blender/sdf.py). Baked from procedural node graphs with no image inputs; only the baked GLB atlases are shipped.",
+    "note": "Original crew figure for the first-person views: the gloved arms (tools/blender/crew_hands.py). Baked from procedural node graphs with no image inputs; only the baked GLB atlas is shipped.",
     "outputs": [
-      "public/art/crew/hands.glb",
-      "public/art/crew/commander.glb"
+      "public/art/crew/hands.glb"
     ]
   },
   "generated_fx": {

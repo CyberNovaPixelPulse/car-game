@@ -113,8 +113,7 @@ export function cannonWorldPose(hull: HullPose, aim: TurretAim): CannonPose {
  * The gunner watches the fight the way the commander does, standing up in
  * the split hatch on the right rear of the turret roof, head and chest out
  * (tools/blender/sherman.py: hatch centre 0.32 m right of and 0.32 m behind
- * the ring centre on the 2.68 m roof; tools/blender/crew_commander.py is
- * him as the loader sees him). He stands on its inboard side, so the
+ * the ring centre on the 2.68 m roof). He stands on its inboard side, so the
  * gunner's periscope ahead of the hatch sits low and to the right, past the
  * front half of the hatch thrown open. The hatch turns with the turret and
  * tilts with the hull; the view is laid so it crosses the gun's bore line

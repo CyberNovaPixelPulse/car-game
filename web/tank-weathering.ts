@@ -6,6 +6,10 @@ import * as THREE from "three";
  * settled on upward faces, and darker grime streaking down the sides. Noise
  * runs in mesh-local space so it travels with the tank instead of sliding
  * over it; height comes from world Y because the battlefield is flat.
+ *
+ * A knocked-out tank burns in the same pass (`burn`, below): the paint
+ * chars from the turret and decks down, black with rust and ash showing
+ * through, embers glowing in the soot while the fire is still fierce.
  */
 export function weather(
   material: THREE.MeshStandardMaterial,
@@ -15,9 +19,11 @@ export function weather(
   const uniforms = {
     uWeatherSeed: { value: seed },
     uWeatherAmount: { value: amount },
+    uBurn: { value: 0 },
+    uHeat: { value: 0 },
   };
   material.userData.weather = uniforms;
-  material.customProgramCacheKey = () => "tank-weathering-v1";
+  material.customProgramCacheKey = () => "tank-weathering-v2";
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -43,6 +49,9 @@ export function weather(
         `#include <common>
         uniform float uWeatherSeed;
         uniform float uWeatherAmount;
+        uniform float uBurn;
+        uniform float uHeat;
+        float weatherEmber = 0.0;
         varying vec3 vWeatherLocal;
         varying float vWeatherHeight;
         float weatherHash(vec3 p) {
@@ -90,11 +99,59 @@ export function weather(
           // Speckled chipping and grime everywhere.
           diffuseColor.rgb *= 1.0 - step(0.86, fine) * 0.12 * uWeatherAmount;
           roughnessFactor = mix(roughnessFactor, 1.0, max(mud, dust) * uWeatherAmount);
+          // Burning: fire climbs, so the turret, the decks and the upper hull
+          // char first and it creeps down to the running gear. Charred paint
+          // goes to soot with rusty and ash-grey patches; a band of browned,
+          // blistered paint runs ahead of it.
+          if (uBurn > 0.0) {
+            float lick = weatherFbm(vWeatherLocal * 2.6 + 3.7);
+            float top = smoothstep(0.6, 2.4, vWeatherLocal.y);
+            float reach = uBurn * 1.4 - (1.0 - top) * 0.5 + (lick - 0.5) * 0.5;
+            float charred = smoothstep(0.15, 0.4, reach);
+            float browned = smoothstep(-0.1, 0.15, reach) * (1.0 - charred);
+            // Soot, with the paint burnt to a dull red-brown in places and
+            // pale ash settled on the upper faces.
+            float rusty = smoothstep(0.55, 0.85, weatherNoise(vWeatherLocal * 2.2 + 1.3)) * 0.7;
+            float ashy = up * smoothstep(0.55, 0.85, weatherFbm(vWeatherLocal * 5.0 + 7.0)) * 0.6;
+            vec3 burnt = mix(vec3(0.032, 0.029, 0.027), vec3(0.13, 0.065, 0.04), rusty);
+            burnt = mix(burnt, vec3(0.21, 0.2, 0.19), ashy);
+            // Panel lines and baked shading still faintly show through.
+            float shade = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            burnt *= 0.75 + 0.7 * shade;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.4, 0.33), browned * 0.85);
+            diffuseColor.rgb = mix(diffuseColor.rgb, burnt, charred);
+            roughnessFactor = mix(roughnessFactor, 0.97, charred);
+            // Cracks in the soot on the decks and turret glowing while it is
+            // still hot, where the fire sits.
+            weatherEmber = smoothstep(0.84, 0.97, weatherNoise(vWeatherLocal * 6.0 + 2.0)) *
+              charred * top * top * uHeat;
+          }
         }`,
+      )
+      .replace(
+        "#include <emissivemap_fragment>",
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(1.0, 0.32, 0.06) * weatherEmber * 1.2;`,
       );
   };
   material.needsUpdate = true;
   return material;
+}
+
+/**
+ * How far a knocked-out tank's paint has burnt (0–1) and how hot its embers
+ * glow (0–1); both nothing on a live tank.
+ */
+export function burn(
+  material: THREE.MeshStandardMaterial,
+  charred: number,
+  heat: number,
+) {
+  const uniforms = material.userData.weather as
+    { uBurn: { value: number }; uHeat: { value: number } } | undefined;
+  if (!uniforms) return;
+  uniforms.uBurn.value = charred;
+  uniforms.uHeat.value = heat;
 }
 
 let next = 1;

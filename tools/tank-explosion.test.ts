@@ -49,17 +49,20 @@ type Sprites = {
   n: number;
   at: (i: number) => THREE.Vector3;
   alpha: (i: number) => number;
+  size: (i: number) => number;
 };
 function sprites(fx: unknown, name: "smoke" | "glow"): Sprites {
   const mesh = (fx as Record<string, { mesh: THREE.Mesh }>)[name].mesh;
   const g = mesh.geometry as THREE.InstancedBufferGeometry;
   const offset = g.getAttribute("offset").array as Float32Array;
   const tint = g.getAttribute("tint").array as Float32Array;
+  const size = g.getAttribute("size").array as Float32Array;
   return {
     n: g.instanceCount,
     at: (i) =>
       new THREE.Vector3(offset[i * 3], offset[i * 3 + 1], offset[i * 3 + 2]),
     alpha: (i) => tint[i * 4 + 3],
+    size: (i) => size[i],
   };
 }
 
@@ -244,4 +247,139 @@ test("nothing draws a hard yellow ring on the ground any more", () => {
     assert.equal(mesh.material.blending, THREE.NormalBlending);
     assert.ok(mesh.material.map, "every mark is the soft scorch texture");
   }
+});
+
+test("a knocked-out tank goes up inside: flame out of its hatches, not one great fireball, and its turret is not thrown", () => {
+  const fx = new BattleEffects(new THREE.Scene(), "medium");
+  const anchors = { enemyMuzzle: () => undefined, view: "gunner" as const };
+  const x = HILL_192_LEVEL.spawn.x + 25,
+    z = HILL_192_LEVEL.spawn.z - 60;
+  const enemy = enemyAt(x, z);
+  const state = battle();
+  state.weapon.targets = [enemy] as never[];
+  fx.update(state as never, anchors);
+  enemy.hp = 0;
+  const model = {
+    root: new THREE.Group(),
+    turret: new THREE.Group(),
+    elevation: new THREE.Group(),
+  };
+  model.root.add(model.turret);
+  model.turret.add(model.elevation);
+  model.turret.position.set(0, 1.8, 0);
+  let thrown = 0,
+    tipped = 0,
+    biggest = 0;
+  const pose = () => {
+    model.root.position.set(enemy.x, enemy.y, enemy.z);
+    model.turret.rotation.set(0, -(enemy.turretYaw - enemy.yaw), 0);
+    model.elevation.rotation.x = 0;
+    fx.poseWreck(enemy, model);
+    thrown = Math.max(
+      thrown,
+      model.turret.position.distanceTo(new THREE.Vector3(0, 1.8, 0)),
+    );
+    tipped = Math.max(
+      tipped,
+      Math.abs(model.turret.rotation.x),
+      Math.abs(model.turret.rotation.z),
+    );
+  };
+  const step = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      state.time += 1 / 60;
+      fx.update(state as never, anchors);
+      pose();
+      const glow = sprites(fx, "glow");
+      for (let i = 0; i < glow.n; i++)
+        biggest = Math.max(biggest, glow.size(i));
+    }
+  };
+  // Posed the frame it is knocked out, before the effects have seen it go:
+  // still whole, not already a burnt-out wreck for a frame.
+  pose();
+  assert.equal(fx.wreckAge(enemy.id, enemy.hp), 0);
+  assert.equal(model.elevation.rotation.x, 0);
+  assert.equal(thrown, 0);
+  step(0.25);
+  // Flame jets out of the commander's cupola, on the turret's rear roof.
+  const ground = {
+    x: enemy.x,
+    y: enemy.y,
+    z: enemy.z,
+    yaw: enemy.yaw,
+    pitch: restingHullPitch(terrain, enemy),
+    roll: restingHullRoll(terrain, enemy),
+  };
+  const c = hullPoint(ground, 0, 2.72, -0.6);
+  const cupola = new THREE.Vector3(c.x, c.y, c.z);
+  const glow = sprites(fx, "glow");
+  let jet = 0;
+  for (let i = 0; i < glow.n; i++) {
+    const p = glow.at(i);
+    if (
+      Math.hypot(p.x - cupola.x, p.z - cupola.z) < 1.2 &&
+      p.y > cupola.y - 0.2
+    )
+      jet++;
+  }
+  assert.ok(jet >= 4, "a jet of flame stands out of the cupola");
+  // Smoke blows out all round under the lifted turret.
+  const smoke = sprites(fx, "smoke");
+  const ring = new Set<number>();
+  for (let i = 0; i < smoke.n; i++) {
+    const p = smoke.at(i);
+    const r = Math.hypot(p.x - enemy.x, p.z - enemy.z);
+    if (r > 1 && r < 4 && p.y < enemy.y + 3)
+      ring.add(
+        Math.floor(
+          ((Math.atan2(p.z - enemy.z, p.x - enemy.x) + Math.PI) /
+            (2 * Math.PI)) *
+            6,
+        ),
+      );
+  }
+  assert.ok(ring.size >= 5, "out round the ring on every side");
+  step(3);
+  assert.ok(biggest < 10, "no fireball swallowing the whole tank");
+  assert.ok(thrown < 0.3, "the turret only lifts a hand's breadth");
+  assert.ok(tipped < 0.1, "and never turns over");
+  // Down crooked and the gun sagging on its stop.
+  assert.ok(model.turret.position.distanceTo(new THREE.Vector3(0, 1.8, 0)) > 0);
+  assert.ok(model.elevation.rotation.x < -0.1);
+});
+
+test("a wreck burns at its hatches and engine deck for most of a minute, then smoulders", () => {
+  const fx = new BattleEffects(new THREE.Scene(), "medium");
+  const anchors = { enemyMuzzle: () => undefined, view: "gunner" as const };
+  const enemy = enemyAt(
+    HILL_192_LEVEL.spawn.x + 25,
+    HILL_192_LEVEL.spawn.z - 60,
+  );
+  const state = battle();
+  state.weapon.targets = [enemy] as never[];
+  fx.update(state as never, anchors);
+  enemy.hp = 0;
+  const run = (until: number) => {
+    while (state.time < until) {
+      state.time += 1 / 30;
+      fx.update(state as never, anchors);
+    }
+  };
+  const flames = () => {
+    const glow = sprites(fx, "glow");
+    let n = 0;
+    for (let i = 0; i < glow.n; i++)
+      if (
+        glow.alpha(i) > 0.2 &&
+        Math.hypot(glow.at(i).x - enemy.x, glow.at(i).z - enemy.z) < 3.5
+      )
+        n++;
+    return n;
+  };
+  run(20);
+  assert.ok(flames() >= 5, "burning hard at twenty seconds");
+  run(300);
+  assert.equal(flames(), 0, "only smouldering after five minutes");
+  assert.ok(sprites(fx, "smoke").n > 0, "but still smoking");
 });

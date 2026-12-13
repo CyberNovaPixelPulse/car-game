@@ -1,6 +1,7 @@
 import { ROLE_LABELS, type CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
 import { ENEMY_LABELS } from "./tank-enemies";
+import { gunAtStop } from "./tank-machine-gun";
 import { attachFullscreenControl } from "./tank-fullscreen";
 import type { EnemyContact } from "./tank-intel";
 import { mountBattleNavigation } from "./tank-navigation";
@@ -113,7 +114,7 @@ function stationMarkup(
         <div class="mg-workspace" hidden>
           <div class="battle-viewport"><span class="sight" aria-hidden="true"></span></div>
               <div class="mg-hud battle-mg-work hud-panel">
-            <p>機槍朝向 <strong data-testid="mg-heading">0.0°</strong> · 仰角 <strong data-testid="mg-pitch">0.0°</strong></p>
+            <p>機槍朝向 <strong data-testid="mg-heading">0.0°</strong><span data-testid="mg-stop"></span> · 仰角 <strong data-testid="mg-pitch">0.0°</strong></p>
             <p>機槍熱度 <strong data-testid="mg-heat">0</strong>% · <span data-testid="mg-status">可以射擊</span> <strong data-testid="mg-cooldown"></strong></p>
             <progress aria-label="機槍熱度" max="100" value="0"></progress>
             <p>彈帶 <strong data-testid="mg-belt-remaining">${MG_RULES.beltCapacity}</strong>/${MG_RULES.beltCapacity} · 已射擊 <strong data-testid="mg-shot-count">0</strong> 發 <span data-testid="mg-reload"></span></p>
@@ -517,6 +518,7 @@ function bindMachineGunHud(root: HTMLElement) {
     'progress[aria-label="機槍熱度"]',
   )!;
   const heading = readout(root, "mg-heading");
+  const stop = readout(root, "mg-stop");
   const pitch = readout(root, "mg-pitch");
   const heat = readout(root, "mg-heat");
   const status = readout(root, "mg-status");
@@ -534,6 +536,11 @@ function bindMachineGunHud(root: HTMLElement) {
     const reloadRemaining = (mg.belt?.reloadUntil ?? 0) - state.time;
     hud.toggleAttribute("data-overheated", overheated);
     heading.textContent = `${degrees((state.tank.yaw + mg.yaw) % (Math.PI * 2))}°`;
+    // Swung round to one end of its 270°: it will go no further that way.
+    const atStop = gunAtStop(mg.yaw, state.turret.yaw);
+    stop.textContent = atStop
+      ? `（已轉到${atStop > 0 ? "右" : "左"}側極限）`
+      : "";
     pitch.textContent = `${degrees(mg.pitch)}°`;
     heat.textContent = String(Math.round(mg.heat * 100));
     progress.value = mg.heat * 100;

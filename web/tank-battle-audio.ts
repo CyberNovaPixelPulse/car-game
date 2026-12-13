@@ -1,6 +1,7 @@
 import type { CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
 import type { OneShot } from "./tank-audio-synth";
+import { cookOffsBetween, wreckOf } from "./tank-wreck";
 
 /** Speed of sound: far guns are heard after their flash. */
 const SOUND_SPEED = 343;
@@ -39,6 +40,8 @@ export interface Listener {
 export class BattleSounds {
   private enemyFlash = new Map<number, number>();
   private enemyHp = new Map<number, number>();
+  /** Knocked-out tanks: battle time they went up, and how far we have heard. */
+  private wrecks = new Map<number, { died: number; heard: number }>();
   private impacts = new Set<number>();
   private passed = new Set<number>();
   private hitAt = -100;
@@ -122,10 +125,43 @@ export class BattleSounds {
           pan: p.pan,
           lowpass: p.lowpass,
         });
+        this.wrecks.set(t.id, { died: state.time, heard: 0 });
+      }
+      // Its rounds cooking off on the wreck's schedule (tank-wreck.ts), the
+      // same moments the jets of flame blow out of its hatches: a muffled
+      // thump inside the hull and the crackle of the charges going.
+      const wreck = this.wrecks.get(t.id);
+      if (wreck && t.hp <= 0) {
+        const age = state.time - wreck.died;
+        for (const c of cookOffsBetween(wreckOf(t.id), wreck.heard, age)) {
+          const p = place(t.x, t.z);
+          play("cook-off", p.at, {
+            world: true,
+            gain: p.gain * (0.35 + 0.3 * c.size),
+            pan: p.pan,
+            lowpass: Math.min(p.lowpass, 2600),
+            detune: -200 + Math.random() * 300,
+            slice: [0.38, 0.38 + 0.9 + 0.9 * c.size],
+          });
+          if (c.size > 0.9)
+            play("explosion", p.at, {
+              prefer: "explosion",
+              preferGain: 2.5,
+              world: true,
+              gain: p.gain * 0.35 * c.size,
+              pan: p.pan,
+              lowpass: Math.min(p.lowpass, 900),
+              detune: -300,
+            });
+        }
+        wreck.heard = age;
       }
       this.enemyFlash.set(t.id, t.flashUntil);
       this.enemyHp.set(t.id, t.hp);
     }
+
+    for (const id of this.wrecks.keys())
+      if (!w.targets.some((t) => t.id === id)) this.wrecks.delete(id);
 
     for (const impact of w.impacts) {
       if (this.impacts.has(impact.id)) continue;

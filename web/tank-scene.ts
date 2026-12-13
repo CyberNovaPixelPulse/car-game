@@ -26,12 +26,12 @@ import {
   cannonShotAge,
 } from "./tank-cannon-blast";
 import { BattleEffects } from "./tank-battle-effects";
+import { charLevel, heatLevel } from "./tank-wreck";
 import { ShellFlights } from "./tank-shell-flights";
 import { FIRING_FEEDBACK } from "./tank-settings";
 import { battleProjection, battleView, gunLine } from "./tank-battle-view";
 import { buildDriverArmour } from "./tank-driver-armour";
 import { DriverCockpit } from "./tank-driver-cockpit";
-import { CommanderFigure } from "./tank-commander";
 import { DRIVER_VIEW } from "./tank-driver-view";
 import { scenePixelRatio, type SceneQuality } from "./tank-scene-quality";
 
@@ -81,8 +81,6 @@ export class TankScene {
   private lensSize = new THREE.Vector2();
   /** Instruments, levers and pedals under the driver's slit. */
   private cockpit?: DriverCockpit;
-  /** The gunner in the commander's hatch, seen by the loader on the roof. */
-  private commander!: CommanderFigure;
   constructor(
     private canvas: HTMLCanvasElement,
     private view: "gunner" | "machine-gun" | "driver" = "gunner",
@@ -116,7 +114,6 @@ export class TankScene {
     this.tank = this.player.root;
     this.turret = this.player.turret;
     this.elevation = this.player.elevation;
-    this.commander = new CommanderFigure(this.turret, this.assets.manager);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -353,8 +350,6 @@ export class TankScene {
       headStamp(offset),
       aimState.yaw,
       aimState.pitch,
-      // The loader on the roof watches the gunner turn his head.
-      this.view === "machine-gun" ? state.turret.look : 0,
       state.weapon.targets.map((e) => e.phase).join(),
       state.weapon.projectiles.map((p) => [p.id, p.x, p.y, p.z].join()).join(),
       state.battle.projectiles.map((p) => [p.id, p.x, p.y, p.z].join()).join(),
@@ -375,12 +370,10 @@ export class TankScene {
     this.lastVisual = visual;
     this.lastDraw = now;
     // The gunner sees our own hull from his hatch, the loader from the roof;
-    // the loader's first-person .50 stands in for the one on the model, and
-    // he sees the gunner up in the commander's hatch.
+    // the loader's first-person .50 stands in for the one on the model.
     const roof = this.view === "machine-gun";
     this.tank.visible = this.view === "gunner" || roof;
     this.player.roofGun.visible = !roof;
-    this.commander.pose(roof, state.turret.look, state.turret.pitch);
     this.player.animate(t.x, t.z, t.yaw);
     const fired =
       shotAge < CANNON_BLAST_SECONDS ? state.weapon.lastShotPose : undefined;
@@ -496,9 +489,18 @@ export class TankScene {
       else mesh.rotation.y = -target.yaw;
       model.turret.rotation.y = -(target.turretYaw - target.yaw);
       model.setCondition(target.hp > 0, target.phase === "warning");
-      // A disabled vehicle stays a recognisable wreck rather than flattening into a toy.
-      model.elevation.rotation.x = target.hp > 0 ? 0 : -0.12;
-      this.effects.popTurret(target.id, model.turret);
+      model.elevation.rotation.x = 0;
+      // A knocked-out tank stays a recognisable wreck: heaved by the blast
+      // inside, turret dropped back crooked, gun sagging, its paint charring
+      // as it burns (tank-wreck.ts).
+      this.effects.poseWreck(target, model);
+      const age = this.effects.wreckAge(target.id, target.hp);
+      if (age !== undefined)
+        model.setBurn(
+          charLevel(age),
+          heatLevel(age) *
+            (0.85 + 0.15 * Math.sin(state.time * 7.3 + target.id)),
+        );
       this.enemyFlashes
         .get(target.id)!
         .present(
@@ -566,7 +568,6 @@ export class TankScene {
     this.shells?.dispose();
     this.mgFlash?.dispose();
     this.cockpit?.dispose();
-    this.commander?.dispose();
     for (const flash of this.enemyFlashes.values()) flash.dispose();
     this.enemyFlashes.clear();
     this.observer?.disconnect();
