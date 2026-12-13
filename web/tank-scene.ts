@@ -15,6 +15,8 @@ import {
 } from "./tank-vehicle-model";
 import { M2Mount } from "./tank-m2-mount";
 import { buildHill192, HILL_192_LIGHT } from "./hill192-environment";
+import { buildBocage, BOCAGE_LIGHT } from "./bocage-environment";
+import { occupationMap } from "./occupation-maps";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import { disposeArt } from "./tank-art-materials";
@@ -66,6 +68,7 @@ export class TankScene {
   private environment = new AbortController();
   private fieldPrepared = false;
   /** A large occupation map: its sun and shadow map follow our tank. */
+  private groundTerrain?: (typeof HILL_192_LEVEL)["battlefield"]["terrain"];
   private wideField?: {
     name: string;
     art: ReturnType<typeof buildHill192>;
@@ -278,6 +281,7 @@ export class TankScene {
     const levelId = state.occupation?.levelId;
     if (levelId) {
       const hill = levelId === "hill-192";
+      this.groundTerrain = occupationMap(levelId).level.battlefield.terrain;
       const light = hill ? HILL_192_LIGHT : BOCAGE_LIGHT;
       this.wideField = {
         name: hill ? "192 高地" : "樹籬村莊",
@@ -307,8 +311,8 @@ export class TankScene {
   async prepare(state: TankState) {
     this.prepareField(state);
     await this.assets.wait();
-    if (this.hill192Art && !(await this.hill192Art.ready))
-      throw new Error("無法載入 192 高地場景，請重試準備。");
+    if (this.wideField && !(await this.wideField.art.ready))
+      throw new Error(`無法載入${this.wideField.name}場景，請重試準備。`);
     if (this.disposed) throw new Error("視野準備已取消。");
     this.render(state); // Instantiate authority-provided vehicle art, without advancing any rules.
     await this.assets.wait();
@@ -430,8 +434,8 @@ export class TankScene {
     // driver's camera is fixed to the hull and looks down to his controls.
     this.camera.rotation.set(view.pitch, -view.yaw, view.roll, "YXZ");
     if (this.view === "driver") this.camera.rotateX(-DRIVER_VIEW.cameraPitch);
-    if (this.hill192) {
-      const [east, up, south] = this.hill192Art?.sun ?? HILL_192_LIGHT.sun;
+    if (this.wideField) {
+      const [east, up, south] = this.wideField.art.sun ?? this.wideField.sun;
       this.sun.position.set(
         t.x + east * 68,
         height + up * 68,
@@ -488,9 +492,7 @@ export class TankScene {
       );
       mesh.position.set(target.x, target.y ?? 0, target.z);
       // On the hill an enemy hull lies on the ground under its tracks too.
-      const ground = this.hill192
-        ? HILL_192_LEVEL.battlefield.terrain
-        : undefined;
+      const ground = this.groundTerrain;
       if (ground)
         mesh.rotation.set(
           restingHullPitch(ground, target),

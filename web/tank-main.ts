@@ -305,9 +305,11 @@ function practiceMenu(
     <p>${map ? map.briefing : "先自由熟悉操作，準備好再開始交戰。"}</p>
     <button id="practice-begin" type="button">${occupation ? "開始占領戰" : "開始練習"}</button><button id="practice-back" class="secondary" type="button">返回首頁</button></div>`;
   content.querySelector<HTMLButtonElement>("#practice-free")!.onclick = () =>
-    practiceMenu(selected, false);
-  content.querySelector<HTMLButtonElement>("#practice-occupation")!.onclick =
-    () => practiceMenu(selected, true);
+    practiceMenu(selected);
+  for (const { level } of OCCUPATION_MAPS)
+    content.querySelector<HTMLButtonElement>(
+      `#${mapButtonId(level.id)}`,
+    )!.onclick = () => practiceMenu(selected, level.id);
   content
     .querySelectorAll<HTMLButtonElement>("[data-practice-role]")
     .forEach(
