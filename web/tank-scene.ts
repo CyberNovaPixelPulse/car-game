@@ -65,8 +65,12 @@ export class TankScene {
   private assets = new ArtPreparation();
   private environment = new AbortController();
   private fieldPrepared = false;
-  private hill192 = false;
-  private hill192Art?: ReturnType<typeof buildHill192>;
+  /** A large occupation map: its sun and shadow map follow our tank. */
+  private wideField?: {
+    name: string;
+    art: ReturnType<typeof buildHill192>;
+    sun: readonly number[];
+  };
   private sun!: THREE.DirectionalLight;
   private player!: VehicleModel;
   private width = 0;
@@ -271,16 +275,24 @@ export class TankScene {
   private prepareField(state: TankState) {
     if (this.fieldPrepared) return;
     this.fieldPrepared = true;
-    this.hill192 = state.occupation?.levelId === "hill-192";
-    if (this.hill192) {
-      this.hill192Art = buildHill192(
-        this.scene,
-        this.environment.signal,
-        this.assets.manager,
-      );
-      this.scene.fog = new THREE.Fog(0xb9c2bf, 162, 715);
-      this.scene.backgroundRotation.y = HILL_192_LIGHT.skyYaw;
-      this.scene.environmentRotation.y = HILL_192_LIGHT.skyYaw;
+    const levelId = state.occupation?.levelId;
+    if (levelId) {
+      const hill = levelId === "hill-192";
+      const light = hill ? HILL_192_LIGHT : BOCAGE_LIGHT;
+      this.wideField = {
+        name: hill ? "192 高地" : "樹籬村莊",
+        art: (hill ? buildHill192 : buildBocage)(
+          this.scene,
+          this.environment.signal,
+          this.assets.manager,
+        ),
+        sun: light.sun,
+      };
+      this.scene.fog = hill
+        ? new THREE.Fog(0xb9c2bf, 162, 715)
+        : new THREE.Fog(0xbcc6c4, 140, 520);
+      this.scene.backgroundRotation.y = light.skyYaw;
+      this.scene.environmentRotation.y = light.skyYaw;
       this.sun.intensity = 1.24;
       this.sun.color.setHex(0xffedce);
       this.sun.shadow.normalBias = 0.025;
@@ -426,7 +438,7 @@ export class TankScene {
         t.z + south * 68,
       );
       this.sun.target.position.set(t.x, height, t.z);
-      this.hill192Art?.update(t.x, t.z);
+      this.wideField.art.update(t.x, t.z);
     }
     this.mount.position.copy(this.camera.position);
     this.mount.quaternion.copy(this.camera.quaternion);

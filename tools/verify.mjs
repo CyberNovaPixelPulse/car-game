@@ -105,6 +105,7 @@ if (mode === "status") {
               "tools/tank-wreck.test.ts",
               "tools/tank-occupation.test.ts",
               "tools/tank-terrain.test.ts",
+              "tools/bocage-level.test.ts",
               "tools/hill192-recon.test.ts",
               "tools/room-rules.test.ts",
               "tools/peer-server.test.ts",

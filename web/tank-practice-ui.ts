@@ -3,6 +3,7 @@ import { driverOpeningOnScreen } from "./tank-battle-view";
 import { battleProjection } from "./tank-battle-view";
 import { DRIVER_VIEW } from "./tank-driver-view";
 import type { OccupationLevel } from "./tank-occupation";
+import { occupationMap } from "./occupation-maps";
 import type { TankState } from "./tank-core";
 import type { ShellType } from "./tank-weapons";
 
@@ -265,8 +266,8 @@ export function mountPracticeControls(
         status.textContent = state.battle.failed
           ? "占領戰失敗・可重新開始"
           : state.battle.won
-            ? "已控制 192 高地"
-            : "目標・控制小地圖上標記的 192 高地";
+            ? `已控制${occupationMap(state.occupation.levelId).place}`
+            : `目標・控制小地圖上標記的${occupationMap(state.occupation.levelId).place}`;
       } else if (round) {
         const active = state.weapon.targets.some((target) => target.hp > 0);
         status.textContent = state.battle.failed

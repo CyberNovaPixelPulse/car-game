@@ -18,6 +18,8 @@ interface Position {
   readonly z: number;
 }
 
+export type OccupationLevelId = "hill-192" | "bocage-village";
+
 export const FIRST_OCCUPATION_ENEMY_ID = 1000;
 export interface OccupationEnemy extends Position {
   readonly kind: EnemyTarget["kind"];
@@ -32,7 +34,7 @@ export interface OccupationEnemy extends Position {
 }
 
 export interface OccupationLevel {
-  readonly id: "hill-192";
+  readonly id: OccupationLevelId;
   readonly battlefield: TankBattlefield;
   readonly spawn: Position & { readonly yaw: number };
   readonly zone: Position & { readonly radius: number };
