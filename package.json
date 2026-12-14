@@ -12,6 +12,7 @@
     "start": "tsx server/index.ts",
     "art:tanks": "sh tools/blender/build_all.sh",
     "art:map": "sh tools/blender/build_map.sh",
+    "art:cover": "sh tools/blender/build_cover.sh",
     "verify:fast": "node --import tsx tools/verify.mjs fast",
     "verify:status": "node --import tsx tools/verify.mjs status",
     "test:e2e": "node --import tsx tools/verify.mjs e2e"

@@ -257,7 +257,7 @@ test("crew views lean with the hull: all of it for the driver, most of it out of
 
 test("driving round a bend leans the hull out of the turn, and it settles when parked", () => {
   const core = new TankCore((slot) => roles[slot]);
-  // Level ground, so all the roll is the lean.
+  // Flat, unobstructed ground isolates lean from terrain and hedge collisions.
   const { limit } = HILL_192_LEVEL.battlefield;
   const flat = {
     minX: -limit - 50,
@@ -272,7 +272,7 @@ test("driving round a bend leans the hull out of the turn, and it settles when p
   const level = {
     ...HILL_192_LEVEL,
     enemies: [],
-    battlefield: { ...HILL_192_LEVEL.battlefield, terrain: flat },
+    battlefield: { ...HILL_192_LEVEL.battlefield, terrain: flat, cover: [] },
   };
   core.start({ ...start, occupation: level });
   const { tank } = core.view();
@@ -286,6 +286,7 @@ test("driving round a bend leans the hull out of the turn, and it settles when p
   assert.ok(tank.roll! > 0.02 && tank.roll! < 0.03);
   core.input(0, DRIVE.forward | DRIVE.left);
   core.step(2.5);
+  assert.ok(tank.speed > 5 && !tank.blocked);
   assert.ok(tank.roll! < -0.02);
   core.input(0, 0);
   core.step(4);

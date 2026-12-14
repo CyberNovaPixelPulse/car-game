@@ -5,7 +5,13 @@ import { gunAtStop } from "./tank-machine-gun";
 import { attachFullscreenControl } from "./tank-fullscreen";
 import type { EnemyContact } from "./tank-intel";
 import { mountBattleNavigation } from "./tank-navigation";
-import { occupationMap } from "./occupation-maps";
+import {
+  objectiveMark,
+  occupationMap,
+  occupationRadio,
+  occupationStatusText,
+  RADIO_SECONDS,
+} from "./occupation-maps";
 import {
   mountPracticeControls,
   type PracticeControls,
@@ -88,6 +94,7 @@ function stationMarkup(
       ${role === "gunner" ? '<div class="battle-intel hud-panel"><p class="smoke-status" data-testid="smoke-status" role="status">視線清晰</p><p data-testid="target-status">目前沒有觀測到敵車</p><p data-testid="flight-status"></p></div>' : role === "loader" ? '<div class="battle-intel hud-panel" hidden><p class="smoke-status" data-testid="smoke-status" role="status">視線清晰</p><p data-testid="mg-target-status"></p></div>' : ""}
     </div>
     <div class="battle-alerts">
+      <p class="radio-subtitle hud-panel" data-testid="radio-subtitle" role="status" hidden><span class="radio-speaker"></span><span class="radio-text"></span></p>
       <div class="battle-pause hud-panel" data-testid="battle-pause" role="status" hidden></div>
       <p class="hud-panel" data-testid="damage-warning" role="status"></p>
       ${role === "loader" ? "" : calibrationResult}
@@ -97,6 +104,7 @@ function stationMarkup(
     <div class="battle-outcome hud-panel" hidden>
       <h2 data-testid="battle-result" hidden>戰鬥失敗</h2>
       <button id="battle-return" hidden>${practice ? "重新開始練習" : "回到房間"}</button>
+      <button id="battle-checkpoint-restart" hidden>從檢查點重來</button>
     </div>
     <div class="battle-navigation"></div>
     ${
@@ -146,6 +154,8 @@ interface StationControls {
   onVolume: (value: VolumePreferences) => void;
   onLeave: () => void;
   onReturn: () => void;
+  /** Occupation practice only: resume a lost battle from the taken checkpoint. */
+  checkpointRestart?: { available: () => boolean; onRestart: () => void };
   practice?: PracticeControls;
 }
 
@@ -171,9 +181,16 @@ export function mountStation(
   const leave = element.querySelector<HTMLButtonElement>("#station-leave")!;
   const returnButton =
     element.querySelector<HTMLButtonElement>("#battle-return")!;
+  const checkpointButton = element.querySelector<HTMLButtonElement>(
+    "#battle-checkpoint-restart",
+  )!;
   if (controls.practice?.occupation) {
     leave.textContent = "離開占領戰";
     returnButton.textContent = "重新開始占領戰";
+    const checkpoint = occupationMap(controls.practice.occupation.id).objectives
+      ?.checkpoint;
+    if (checkpoint)
+      checkpointButton.textContent = `從 ${objectiveMark(checkpoint)}重來`;
   }
   const pause = readout(element, "battle-pause");
   const presentHud = bindBattleHud(element, role, returnButton);
@@ -214,6 +231,10 @@ export function mountStation(
   }
   leave.onclick = controls.onLeave;
   returnButton.onclick = controls.onReturn;
+  checkpointButton.onclick = (event) => {
+    controls.checkpointRestart?.onRestart();
+    if (event.detail > 0) checkpointButton.blur();
+  };
 
   return {
     role,
@@ -221,6 +242,9 @@ export function mountStation(
     present(state: TankState, practiceFrame?: PracticeFrame) {
       presentNavigation(state);
       presentHud(state, !!practice);
+      const checkpointRestart = !!controls.checkpointRestart?.available();
+      if (checkpointButton.hidden === checkpointRestart)
+        checkpointButton.hidden = !checkpointRestart;
       if (practice && practiceFrame) practice.present(state, practiceFrame);
     },
     presentPause(waiting?: BattlePause) {
@@ -245,6 +269,32 @@ export function mountStation(
 
 function readout(root: ParentNode, id: string) {
   return root.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+}
+
+/**
+ * Radio subtitles for every crew role. Battle time paces the briefing and the
+ * counterattack warning; the victory call (the clock stops) is timed here.
+ */
+function bindRadioSubtitle(root: HTMLElement, now = () => performance.now()) {
+  const panel = root.querySelector<HTMLElement>(".radio-subtitle")!;
+  const speaker = panel.querySelector<HTMLElement>(".radio-speaker")!;
+  const text = panel.querySelector<HTMLElement>(".radio-text")!;
+  let cue: string | undefined;
+  let since = 0;
+  return (state: TankState) => {
+    const line = occupationRadio(state);
+    if (line?.cue !== cue) {
+      cue = line?.cue;
+      since = now();
+      if (line) {
+        panel.dataset.cue = line.cue;
+        speaker.textContent = `${line.speaker}無線電`;
+        text.textContent = line.text;
+      }
+    }
+    panel.hidden =
+      !line || (line.cue === "victory" && now() - since > RADIO_SECONDS * 1000);
+  };
 }
 
 const degrees = (angle: number) => ((angle * 180) / Math.PI).toFixed(1);
@@ -272,6 +322,7 @@ function bindBattleHud(
   const bowStatus = role === "driver" ? readout(root, "bow-status") : undefined;
   const bowShots =
     role === "driver" ? readout(root, "bow-shot-count") : undefined;
+  const presentRadio = bindRadioSubtitle(root);
   const presentRole =
     role === "loader"
       ? bindLoaderHud(root)
@@ -281,18 +332,10 @@ function bindBattleHud(
 
   return (state: TankState, practice: boolean) => {
     const { tank, turret, battle, occupation } = state;
+    presentRadio(state);
     if (occupation) {
-      const phaseLabels = {
-        approach: "前往占領區",
-        capturing: "占領中",
-        contested: "爭奪中",
-        retreating: "撤出・進度倒退",
-        secured: "已占領",
-      };
       wave.dataset.occupationPhase = occupation.phase;
-      const percent = Math.floor(occupation.progress * 100);
-      const status = battle.failed ? "占領失敗" : phaseLabels[occupation.phase];
-      wave.textContent = `${occupationMap(occupation.levelId).place}・${status} ${percent}%`;
+      wave.textContent = occupationStatusText(occupation, battle.failed);
     } else if (practice) wave.textContent = "單人練習・一位真人與兩位 AI";
     else {
       const living = state.intel.contacts.filter((enemy) => enemy.hp > 0);

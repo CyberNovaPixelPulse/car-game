@@ -56,7 +56,11 @@ test("lanes are never blocked by hedgerows or buildings", () => {
       for (let u = -0.5; u <= 0.5; u += 0.05)
         for (let v = -0.5; v <= 0.5; v += 0.05)
           assert.ok(
-            roadDistance(cover.x + cover.width * u, cover.z + cover.depth * v, road) >
+            roadDistance(
+              cover.x + cover.width * u,
+              cover.z + cover.depth * v,
+              road,
+            ) >
               road.width / 2,
             `cover at ${cover.x},${cover.z} sits on a lane`,
           );
@@ -103,7 +107,11 @@ test("a normal crew drives the main lane from spawn and captures the crossroads"
       );
       const correction = turn - tank.turnRate * 0.22;
       const steer =
-        Math.abs(correction) < 0.045 ? 0 : correction > 0 ? DRIVE.right : DRIVE.left;
+        Math.abs(correction) < 0.045
+          ? 0
+          : correction > 0
+            ? DRIVE.right
+            : DRIVE.left;
       core.input(0, steer | (Math.abs(turn) < 0.32 ? DRIVE.forward : 0));
       core.step(0.07);
       assert.equal(tank.y ?? 0, terrainHeightAt(terrain, tank.x, tank.z));

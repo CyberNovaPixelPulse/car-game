@@ -79,7 +79,14 @@ function terrainTile(minColumn: number, minRow: number, samples: number) {
       if (column === maxColumn || row === maxRow) continue;
       const nw = (row - minRow) * stride + column - minColumn;
       // Same NE–SW diagonal as terrainHeightAt.
-      indices.push(nw, nw + stride, nw + 1, nw + 1, nw + stride, nw + stride + 1);
+      indices.push(
+        nw,
+        nw + stride,
+        nw + 1,
+        nw + 1,
+        nw + stride,
+        nw + stride + 1,
+      );
     }
   const geometry = new THREE.BufferGeometry()
     .setAttribute("position", new THREE.Float32BufferAttribute(positions, 3))
@@ -207,7 +214,11 @@ function addBuilding(
       new THREE.BoxGeometry(cover.width, wallHeight + 1.5, cover.depth),
       3,
     ),
-    cover.kind === "barn" ? m.timber : cover.kind === "house" ? m.plaster : m.stone,
+    cover.kind === "barn"
+      ? m.timber
+      : cover.kind === "house"
+        ? m.plaster
+        : m.stone,
   );
   // Sunk below the lowest corner, so a slope never shows a gap.
   walls.position.set(cover.x, base + (wallHeight - 1.5) / 2, cover.z);
@@ -227,7 +238,10 @@ function addBuilding(
       [-cover.width / 2, 0, Math.PI / 2],
       [cover.width / 2, 0, Math.PI / 2],
     ]) {
-      const louvre = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.4, 0.3), m.dark);
+      const louvre = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 2.4, 0.3),
+        m.dark,
+      );
       louvre.rotation.y = rot;
       louvre.position.set(cover.x + dx, base + wallHeight - 2.4, cover.z + dz);
       group.add(louvre);
@@ -252,7 +266,10 @@ function addBuilding(
   for (const side of [-1, 1]) {
     for (let i = 0; i < count; i++) {
       const offset = (i - (count - 1) / 2) * (long / count);
-      const door = cover.kind === "barn" ? i === Math.floor(count / 2) : i === 0 && side === 1;
+      const door =
+        cover.kind === "barn"
+          ? i === Math.floor(count / 2)
+          : i === 0 && side === 1;
       const height = door ? (cover.kind === "barn" ? 3.6 : 2.2) : 1.3;
       const width = door ? (cover.kind === "barn" ? 3.4 : 1.1) : 0.9;
       const y = base + (door ? height / 2 : Math.min(wallHeight - 1.2, 3.4));
@@ -294,7 +311,11 @@ function addHedges(group: THREE.Group, m: Materials) {
     const bankHeight = 1.1;
     const bank = new THREE.Mesh(
       worldUv(
-        new THREE.BoxGeometry(cover.width + 0.6, bankHeight + 1.5, cover.depth + 0.6),
+        new THREE.BoxGeometry(
+          cover.width + 0.6,
+          bankHeight + 1.5,
+          cover.depth + 0.6,
+        ),
         2.5,
       ),
       m.bank,
@@ -340,24 +361,33 @@ function addHedges(group: THREE.Group, m: Materials) {
       );
     }
     // Pollarded oaks stand in the hedge line, as in Norman bocage.
-    for (let s = -length / 2 + 6 + next() * 6; s < length / 2 - 4; s += 14 + next() * 10) {
+    for (
+      let s = -length / 2 + 6 + next() * 6;
+      s < length / 2 - 4;
+      s += 14 + next() * 10
+    ) {
       const x = cover.x + (along ? s : 0);
       const z = cover.z + (along ? 0 : s);
       const height = 7 + next() * 4;
       trunks.push(matrix(x, cover.y + height / 2, z, 1, height, 1));
       const crown = 3 + next() * 1.6;
       crowns.push(
-        matrix(x, cover.y + height + crown * 0.4, z, crown, crown * 0.85, crown, next() * 6),
+        matrix(
+          x,
+          cover.y + height + crown * 0.4,
+          z,
+          crown,
+          crown * 0.85,
+          crown,
+          next() * 6,
+        ),
       );
     }
   }
   return { bushes, trunks, crowns };
 }
 
-function addCountryside(
-  trunks: THREE.Matrix4[],
-  crowns: THREE.Matrix4[],
-) {
+function addCountryside(trunks: THREE.Matrix4[], crowns: THREE.Matrix4[]) {
   // Woods and orchards beyond the boundary give the horizon depth. None of
   // them stands inside the battlefield pretending to be cover.
   const next = random(1944);
@@ -367,7 +397,10 @@ function addCountryside(
     const edge = Math.max(Math.abs(x), Math.abs(z));
     if (edge < BOCAGE_LIMIT + 8) continue;
     // Denser woods further out.
-    if (next() > 0.35 + ((edge - BOCAGE_LIMIT) / (VISIBLE - BOCAGE_LIMIT)) * 0.65)
+    if (
+      next() >
+      0.35 + ((edge - BOCAGE_LIMIT) / (VISIBLE - BOCAGE_LIMIT)) * 0.65
+    )
       continue;
     if (BOCAGE_ROADS.some((road) => roadDistance(x, z, road) < road.width + 3))
       continue;
@@ -490,7 +523,10 @@ export function buildBocage(
           color: 0xa88f73,
           roughness: 1,
         }),
-        dark: new THREE.MeshStandardMaterial({ color: 0x2a2826, roughness: 0.9 }),
+        dark: new THREE.MeshStandardMaterial({
+          color: 0x2a2826,
+          roughness: 0.9,
+        }),
         bank: new THREE.MeshStandardMaterial({
           map: soil,
           color: 0xa59a80,
@@ -508,7 +544,10 @@ export function buildBocage(
       const samples = (2 * VISIBLE) / SPACING + 1;
       for (let row = 0; row < samples - 1; row += TERRAIN_TILE)
         for (let column = 0; column < samples - 1; column += TERRAIN_TILE) {
-          const tile = new THREE.Mesh(terrainTile(column, row, samples), ground);
+          const tile = new THREE.Mesh(
+            terrainTile(column, row, samples),
+            ground,
+          );
           tile.receiveShadow = true;
           group.add(tile);
         }
