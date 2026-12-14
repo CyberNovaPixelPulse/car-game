@@ -61,7 +61,7 @@ export const JAM_RULES = {
 } as const;
 export const WEAPON_TIMING = { load: 3, eject: 0.8 } as const;
 export const SHELL_DAMAGE = {
-  he: { direct: 100, radius: 5, splash: 60 },
+  he: { direct: 90, radius: 5, splash: 90 },
   ap: { direct: 180, radius: 0, splash: 0 },
   smoke: { direct: 0, radius: 0, splash: 0 },
 } as const;

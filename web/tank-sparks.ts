@@ -128,7 +128,8 @@ export class SparkShower {
           vec2 along = len > 1e-3 ? d / len : vec2(1.0, 0.0);
           vec2 across = vec2(-along.y, along.x);
           // Core: the spark's apparent size, never thinner than a pixel.
-          float core = max(tint.a * projectionMatrix[1][1] * halfView.y / b.w, 0.9);
+          // Keep near-camera sparks from blooming across the entire view.
+          float core = clamp(tint.a * projectionMatrix[1][1] * halfView.y / b.w, 0.9, 4.0);
           float halo = core * 4.0;
           vec2 at = mix(sa - along * halo, sb + along * halo, position.x)
             + across * position.y * halo;
@@ -140,7 +141,7 @@ export class SparkShower {
           vCore = core;
           vHalo = halo;
           // The light of one shutter interval is spread along the streak.
-          vColour = tint.rgb / (1.0 + len / (core * 12.0));
+          vColour = tint.rgb * smoothstep(0.3, 1.5, b.w) / (1.0 + len / (core * 12.0));
         }`,
       fragmentShader: `varying vec3 vColour;
         varying vec2 vAt;

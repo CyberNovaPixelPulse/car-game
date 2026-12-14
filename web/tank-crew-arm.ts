@@ -145,6 +145,10 @@ export class CrewArm {
       const upper = loaded.upper.clone(),
         fore = loaded.fore.clone(),
         glove = loaded.glove[String(this.side)].clone();
+      // A cabin and an exterior renderer can alternate on the same page.
+      // Keep their material uniforms independent, sharing only the source maps.
+      const material = (glove.material as THREE.Material).clone();
+      upper.material = fore.material = glove.material = material;
       // The sleeves carry the forearm's outer muscle on their +X side, which
       // is the outside of a left arm; a right arm wears them mirrored.
       if (this.side > 0) upper.scale.x = fore.scale.x = -1;
@@ -180,10 +184,14 @@ export class CrewArm {
     point: THREE.Vector3,
     fingers: THREE.Vector3,
     palm: THREE.Vector3,
-    shape: "grip" | "cradle" | "hook",
+    shape: keyof typeof HELD,
+    toward: keyof typeof HELD = shape,
+    mix = 0,
   ) {
     const { x, y, z } = basis(fingers, palm);
-    const held = HELD[shape];
+    const held = HELD[shape]
+      .clone()
+      .lerp(HELD[toward], THREE.MathUtils.clamp(mix, 0, 1));
     const wrist = point
       .clone()
       .addScaledVector(x, -held.x * this.side)
@@ -248,9 +256,11 @@ export class CrewArm {
 
   dispose() {
     this.disposed = true;
-    // The modelled parts share the loaded model's geometry and materials.
-    if (this.art)
+    // The modelled parts share the loaded model's geometry and textures.
+    if (this.art) {
+      (this.art.glove.material as THREE.Material).dispose();
       for (const part of Object.values(this.art)) part.removeFromParent();
+    }
     for (const part of [this.upper, this.fore, this.hand])
       part.traverse((o) => {
         if (o instanceof THREE.Mesh) o.geometry.dispose();

@@ -62,7 +62,7 @@ test("敵車接近並預告開火，敵彈扣除三人共用血量直至一致�
 });
 
 for (const [key, remaining] of [
-  ["1", 100],
+  ["1", 110],
   ["2", 20],
 ] as const) {
   test(`${key === "1" ? "高爆" : "穿甲"}能擊毀四號，敵彈已扣血後己方主炮仍不自傷`, async ({
@@ -71,7 +71,7 @@ for (const [key, remaining] of [
     const c = await tankCrew(browser);
     try {
       await c.loader.keyboard.press(key);
-      for (const hp of [remaining, 0]) {
+      for (const hp of key === "1" ? [remaining, 20, 0] : [remaining, 0]) {
         await c.loader.keyboard.down("r");
         await expect(c.gunner.getByTestId("chamber-state")).toHaveText(
           "主炮就緒",

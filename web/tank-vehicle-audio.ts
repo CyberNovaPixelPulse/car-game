@@ -145,7 +145,6 @@ export class TankVehicleAudio {
   private nextPop = 0;
   private ignitionAt = Number.POSITIVE_INFINITY;
   private nextClack = 0;
-  private nextTick = 0;
   private traversing = false;
   private duckUntil = 0;
   private outside = false;
@@ -589,7 +588,12 @@ export class TankVehicleAudio {
     // The motor turns the turret on its ring, so holding it on its bearing
     // while the hull turns under it drives the motor too.
     const traverse = running
-      ? clamp01(Math.abs(turret.yawRate - tank.turnRate) / AIMING.maxYawRate)
+      ? clamp01(
+          Math.max(
+            Math.abs(turret.yawRate - tank.turnRate) / AIMING.maxYawRate,
+            Math.abs(turret.pitchRate) / AIMING.maxPitchRate,
+          ),
+        )
       : 0;
     const r = graph.turret;
     r.whine.frequency.setTargetAtTime(150 + 330 * traverse, now, 0.06);
@@ -609,16 +613,6 @@ export class TankVehicleAudio {
         this.traversing = false;
         this.play("clunk", now, { gain: 0.35, detune: -300 });
       }
-      // Elevation is cranked by hand: ratchet ticks at the wheel speed.
-      const elevation = running
-        ? clamp01(Math.abs(turret.pitchRate) / AIMING.maxPitchRate)
-        : 0;
-      if (elevation < 0.05) this.nextTick = now + 0.02;
-      else
-        while (this.nextTick < now + 0.1) {
-          this.play("tick", Math.max(now, this.nextTick), { gain: 0.6 });
-          this.nextTick += 1 / (4 + 16 * elevation);
-        }
     }
   }
 

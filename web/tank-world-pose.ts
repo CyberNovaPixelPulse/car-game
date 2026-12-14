@@ -143,7 +143,7 @@ export const LOADER_ROOF = {
   right: -0.38,
   forward: -0.72,
   height: 2.97,
-  sight: { right: 0.25, up: -0.47, forward: 0.91 },
+  sight: { right: 0, up: -0.47, forward: 0.91 },
   /** He keeps this far from the gunner's eye, across the roof. */
   clear: 0.55,
 } as const;
@@ -181,7 +181,7 @@ export function loaderEye(
     sight.right * across[k] + sight.up * above[k] + sight.forward * ahead[k];
   const eye = {
     x: pintle.x - offset(0),
-    y: pintle.y - offset(1),
+    y: pintle.y + Math.max(0.14, -offset(1)),
     z: pintle.z - offset(2),
   };
   // Swung round to the rear left, the gun would put him where the gunner

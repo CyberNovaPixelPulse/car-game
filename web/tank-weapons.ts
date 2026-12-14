@@ -1,3 +1,4 @@
+import type { DamageMark, Structure } from "./tank-structures";
 import {
   terrainHeightAt,
   terrainSegmentHit,
@@ -218,6 +219,7 @@ export interface WeaponState {
   smoke: SmokeCloud[];
   projectiles: ShellFlight[];
   targets: EnemyTarget[];
+  structures: DamageMark[];
   impacts: {
     id: number;
     x: number;
@@ -228,6 +230,7 @@ export interface WeaponState {
   }[];
 }
 interface Cover {
+  structure?: Structure;
   x: number;
   y?: number;
   z: number;
@@ -337,6 +340,7 @@ export function createWeaponState(seed = 1): WeaponState {
     smoke: [],
     projectiles: [],
     impacts: [],
+    structures: [],
     targets: [
       createEnemyTarget("panzer", 1, 0, -13, ENEMY_RULES.spawnGrace),
       createEnemyTarget("tiger", 2, 4, -29, ENEMY_RULES.initialTigerGrace),
@@ -503,6 +507,7 @@ export function stepWeapon(
   }
   w.smoke = w.smoke.filter((cloud) => now < cloud.until);
   w.impacts = w.impacts.filter((impact) => now < impact.until);
+  let solid = cover;
   w.projectiles = w.projectiles.filter((p) => {
     const from = [p.x, p.y, p.z];
     p.x += p.vx * dt;
@@ -515,55 +520,90 @@ export function stepWeapon(
     const { fraction: nearest, target } = nearestHostileHit(
       from,
       to,
-      cover,
+      solid,
       w.targets,
       groundFraction,
     );
     if (nearest <= 1) {
       const point = from.map((v, axis) => v + (to[axis] - v) * nearest);
       const damage = SHELL_DAMAGE[p.shell];
-      const splashOrigin = terrain
-        ? [
-            point[0],
-            Math.max(point[1], terrainHeightAt(terrain, point[0], point[2])) +
-              0.03,
-            point[2],
-          ]
-        : point;
-      // Only hostile targets participate: the firing tank is never a damage recipient.
-      for (const t of w.targets) {
-        const targetHeight = (t.y ?? 0) + t.height / 2;
-        const distance = Math.hypot(
-          t.x - point[0],
-          targetHeight - point[1],
-          t.z - point[2],
+      // Start just outside the impact surface so a wall shields its far
+      // side without swallowing the entire blast on its exposed side.
+      const origin = point.map((v, i) => v + (from[i] - v) * 0.0001);
+      origin[1] = Math.max(
+        origin[1],
+        terrainHeightAt(terrain, origin[0], origin[2]) + 0.03,
+      );
+      const splash = (box: Cover) => {
+        if (!damage.radius) return 0;
+        const base = box.y ?? 0;
+        const nearestPoint = [box.x, base + box.height / 2, box.z].map(
+          (v, i) => {
+            const half = [box.width, box.height, box.depth][i] / 2;
+            return Math.max(v - half, Math.min(v + half, point[i]));
+          },
         );
-        const amount =
-          t === target
-            ? damage.direct
-            : distance <= damage.radius &&
-                (!terrain ||
-                  terrainSegmentHit(terrain, splashOrigin, [
-                    t.x,
-                    targetHeight,
-                    t.z,
-                  ]) === undefined) &&
-                !cover.some(
-                  (c) =>
-                    boxHit(
-                      point,
-                      [t.x, targetHeight, t.z],
-                      [c.x - c.width / 2, c.y ?? 0, c.z - c.depth / 2],
-                      [
-                        c.x + c.width / 2,
-                        (c.y ?? 0) + c.height,
-                        c.z + c.depth / 2,
-                      ],
-                    ) !== undefined,
-                )
-              ? damage.splash
-              : 0;
-        t.hp = Math.max(0, t.hp - amount);
+        const distance = Math.hypot(
+          ...nearestPoint.map((v, i) => v - point[i]),
+        );
+        if (distance >= damage.radius) return 0;
+        if (distance < 1e-6) return damage.splash;
+        // A ground burst can meet the foot of a wall at terrain height.
+        // Trace just above the ground, retaining the actual distance for falloff.
+        if (terrain) {
+          nearestPoint[1] = Math.max(
+            nearestPoint[1],
+            terrainHeightAt(terrain, nearestPoint[0], nearestPoint[2]) + 0.03,
+          );
+          if (terrainSegmentHit(terrain, origin, nearestPoint) !== undefined)
+            return 0;
+        }
+        if (
+          solid.some(
+            (c) =>
+              c !== box &&
+              boxHit(
+                origin,
+                nearestPoint,
+                [c.x - c.width / 2, c.y ?? 0, c.z - c.depth / 2],
+                [c.x + c.width / 2, (c.y ?? 0) + c.height, c.z + c.depth / 2],
+              ) !== undefined,
+          )
+        )
+          return 0;
+        return Math.round(damage.splash * (1 - distance / damage.radius));
+      };
+      for (const t of w.targets) {
+        t.hp = Math.max(0, t.hp - (t === target ? damage.direct : splash(t)));
+      }
+      if (p.shell === "he") {
+        for (const box of solid) {
+          const spec = box.structure;
+          if (!spec) continue;
+          const amount = splash(box);
+          if (!amount) continue;
+          const previous = w.structures.find((m) => m.id === spec.id);
+          const total = Math.min(
+            spec.durability,
+            (previous?.damage ?? 0) + amount,
+          );
+          const mark = {
+            id: spec.id,
+            damage: total,
+            at: now,
+            x: point[0],
+            y: point[1],
+            z: point[2],
+            collapsed: total === spec.durability,
+          };
+          if (previous) Object.assign(previous, mark);
+          else w.structures.push(mark);
+        }
+        solid = solid.filter(
+          (c) =>
+            !c.structure ||
+            !w.structures.some((m) => m.collapsed && m.id === c.structure!.id),
+        );
       }
       if (p.shell === "smoke")
         w.smoke.push({

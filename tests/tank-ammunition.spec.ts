@@ -40,7 +40,7 @@ test("裝填手選彈經連線同步，開裝後鎖定至發射且保留進度",
 });
 
 for (const [key, direct, adjacent] of [
-  ["1", 100, 360],
+  ["1", 110, 360],
   ["2", 20, 360],
 ] as const) {
   test(`${key === "1" ? "高爆直接命中" : "穿甲直接高傷"}以敵車呈現，掩體後虎式不受波及`, async ({
@@ -77,7 +77,7 @@ for (const [key, direct, adjacent] of [
   });
 }
 
-test("近距高爆會傷敵而不傷共用坦克，仍可裝填下一發擊毀", async ({
+test("近距高爆會傷敵而不傷共用坦克，仍可換穿甲彈擊毀", async ({
   browser,
 }) => {
   const c = await tankCrew(browser);
@@ -96,7 +96,7 @@ test("近距高爆會傷敵而不傷共用坦克，仍可裝填下一發擊毀",
       .textContent();
     await c.gunner.keyboard.press("Space");
     await expect(c.gunner.getByTestId("target-status")).toContainText(
-      "四號 H 型 100/200",
+      "四號 H 型 110/200",
     );
     for (const p of [c.driver, c.loader, c.gunner])
       await expect(p.getByTestId("tank-health")).toHaveText(healthBefore!);
@@ -104,6 +104,7 @@ test("近距高爆會傷敵而不傷共用坦克，仍可裝填下一發擊毀",
       path: `${process.env.TANK_EVIDENCE_DIR || "/tmp/car-game-spec30/evidence/37/legacy/visual27-final/regression/visual17"}/legacy-near-he.png`,
       fullPage: true,
     });
+    await c.loader.keyboard.press("2");
     await c.loader.keyboard.down("r");
     await expect(c.gunner.getByTestId("chamber-state")).toHaveText("主炮就緒");
     await c.loader.keyboard.up("r");

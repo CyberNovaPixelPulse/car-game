@@ -71,14 +71,18 @@ test("standing behind the gun, the loader's view puts his first-person .50 on th
           camera.position.set(view.x, view.y, view.z);
           camera.rotation.set(view.pitch, -view.yaw, 0, "YXZ");
           camera.updateMatrixWorld();
-          // The first-person gun's pintle: 0.25 right, 0.47 down, 0.91 ahead.
+          // The first-person gun's pintle: centred, 0.47 down, 0.91 ahead.
           const { sight } = LOADER_ROOF;
           const seen = new THREE.Vector3(
             sight.right,
             sight.up,
             -sight.forward,
           ).applyMatrix4(camera.matrixWorld);
-          assert.ok(near(seen, pintle(tank, turretYaw), 1e-6));
+          const anchor = pintle(tank, turretYaw);
+          assert.ok(view.y >= anchor.y + 0.14);
+          // At steep angles the eye is raised vertically to clear the roof.
+          if (view.y === anchor.y + 0.14) seen.y = anchor.y;
+          assert.ok(near(seen, anchor, 1e-6));
           checked++;
         }
   assert.ok(checked >= 75, `${checked} of 90 laid on the pintle`);

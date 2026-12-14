@@ -48,10 +48,25 @@ export function mountBattleNavigation(
   const player = navigation.querySelector(".navigation-player")!;
   const hull = player.querySelector(".navigation-hull")!;
   const gun = player.querySelector(".navigation-gun")!;
+  const blocks = navigation.querySelectorAll<SVGRectElement>(
+    ".navigation-cover rect",
+  );
   const contacts = navigation.querySelector(".navigation-contacts")!;
 
   /** SVG's positive rotation is clockwise; world -z is north (SVG's top). */
-  return (state: Pick<TankState, "tank" | "turret" | "intel" | "time">) => {
+  return (
+    state: Pick<TankState, "tank" | "turret" | "intel" | "time" | "weapon">,
+  ) => {
+    cover.forEach((box, i) => {
+      if ("structure" in box && box.structure) {
+        const id = box.structure.id;
+        blocks[i].style.display = state.weapon.structures.some(
+          (m) => m.id === id && m.collapsed,
+        )
+          ? "none"
+          : "";
+      }
+    });
     const degrees = (yaw: number) => (((yaw * 180) / Math.PI) % 360).toFixed(1);
     player.setAttribute(
       "transform",

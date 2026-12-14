@@ -1,3 +1,4 @@
+import { activeField, validMarks } from "./tank-structures";
 import {
   createRepairState,
   stepRepair,
@@ -93,7 +94,10 @@ export const BATTLEFIELD = {
   cover: [
     { x: 0, z: -18, width: 12, depth: 1.4, height: 3 },
     { x: -15, z: -9, width: 2, depth: 14, height: 2.5 },
-    { x: 18, z: -24, width: 9, depth: 8, height: 7 },
+    {
+      ...{ x: 18, z: -24, width: 9, depth: 8, height: 7 },
+      structure: { id: 2, durability: 180 },
+    },
     { x: 14, z: 16, width: 8, depth: 2, height: 2.5 },
   ],
 } as const;
@@ -101,7 +105,7 @@ export const BATTLEFIELD = {
 export { HILL_192_LEVEL } from "./hill192-level";
 
 export interface TankState {
-  version: 6;
+  version: 7;
   intel: TeamIntel;
   repair: RepairState;
   time: number;
@@ -132,7 +136,7 @@ export interface TankState {
   };
 }
 const initial = (seed = 1): TankState => ({
-  version: 6,
+  version: 7,
   intel: createTeamIntel(),
   repair: createRepairState(seed),
   time: 0,
@@ -167,7 +171,10 @@ export class TankCore implements GameCore<TankState> {
   private occupationLevel?: OccupationLevel;
   private round = 0;
   get battlefield(): TankBattlefield {
-    return this.occupationLevel?.battlefield ?? BATTLEFIELD;
+    return activeField(
+      this.occupationLevel?.battlefield ?? BATTLEFIELD,
+      this.state.weapon.structures,
+    );
   }
 
   get practiceRound() {
@@ -361,7 +368,7 @@ export class TankCore implements GameCore<TankState> {
   }
   private advance(dt: number) {
     if (this.state.battle.failed || this.state.battle.won) return;
-    const battlefield = this.battlefield;
+    let battlefield = this.battlefield;
     this.state.time += dt;
     let loading = false;
     let loaderKeys = 0;
@@ -383,6 +390,15 @@ export class TankCore implements GameCore<TankState> {
       battlefield.cover,
       battlefield.terrain,
     );
+    if (w.structures.length) {
+      const next = this.battlefield;
+      if (next.cover.length !== battlefield.cover.length) {
+        this.contact = undefined;
+        for (const enemy of w.targets)
+          if (enemy.tactic?.kind === "hide") enemy.tactic = undefined;
+        battlefield = next;
+      }
+    }
     if (w.mode === "machine-gun" && loaderCanWork(w, this.state.time)) {
       // Swung against a stop it goes no further.
       w.mg.yaw = withinArc(
@@ -653,7 +669,12 @@ export class TankCore implements GameCore<TankState> {
   restore(snapshot: string) {
     const next: TankState = JSON.parse(snapshot);
     if (
-      next.version !== 6 ||
+      next.version !== 7 ||
+      !validMarks(
+        next.weapon?.structures,
+        this.occupationLevel?.battlefield ?? BATTLEFIELD,
+        next.time,
+      ) ||
       (this.occupationLevel
         ? !next.occupation ||
           next.occupation.levelId !== this.occupationLevel.id ||

@@ -1,3 +1,4 @@
+import type { Structure } from "./tank-structures";
 import type { TerrainHeightGrid } from "./tank-terrain";
 import type { EnemyTarget } from "./tank-weapons";
 
@@ -7,6 +8,7 @@ export interface TankBattlefield {
   readonly terrain?: TerrainHeightGrid;
   readonly cover: readonly (Position & {
     readonly y?: number;
+    readonly structure?: Structure;
     readonly width: number;
     readonly depth: number;
     readonly height: number;

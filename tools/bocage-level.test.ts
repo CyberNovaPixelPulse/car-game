@@ -1,3 +1,12 @@
+import {
+  createWeaponState,
+  createEnemyTarget,
+  stepWeapon,
+  type ShellType,
+} from "../web/tank-weapons";
+import { Rubble, structureName } from "../web/tank-rubble";
+import * as THREE from "three";
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BOCAGE_LEVEL, BOCAGE_ROADS } from "../web/bocage-level";
@@ -113,4 +122,119 @@ test("a normal crew drives the main lane from spawn and captures the crossroads"
   for (let i = 0; i < 400 && !core.view().battle.won; i++) core.step(0.07);
   assert.equal(core.view().occupation?.levelId, "bocage-village");
   assert.equal(core.view().battle.won, true);
+});
+
+function shot(shell: ShellType, x = 0, y = 1, z = 0) {
+  return { shell, id: 1, x, y, z, vx: 0, vy: 0, vz: -100, age: 0 };
+}
+
+test("HE falls off from the nearest surface and respects walls, AP is direct only", () => {
+  for (const shell of ["he", "ap", "smoke"] as const) {
+    const w = createWeaponState();
+    w.targets = [0, 2, 4, 7, -3].map((x, i) => ({
+      ...createEnemyTarget("panzer", i, x, -3, 999),
+      depth: 2,
+      width: 2,
+    }));
+    w.projectiles = [shot(shell)];
+    stepWeapon(w, false, 0.04, 1, [
+      { x: -1.5, z: -2, width: 0.25, height: 3, depth: 3 },
+    ]);
+    assert.deepEqual(
+      w.targets.map((t) => 200 - t.hp),
+      shell === "he"
+        ? [90, 72, 36, 0, 0]
+        : shell === "ap"
+          ? [180, 0, 0, 0, 0]
+          : [0, 0, 0, 0, 0],
+    );
+  }
+});
+
+test("village damage survives restore, opens cover and resets next round", () => {
+  const core = new TankCore((slot) => roles[slot]);
+  const start = () =>
+    core.start({
+      participants: [0, 1, 2],
+      seed: 1000,
+      practice: true,
+      occupation: { ...level, enemies: [] },
+    });
+  start();
+  const box = battlefield.cover.find((c) => c.structure)!;
+  const hit = (shell: ShellType) => {
+    core
+      .view()
+      .weapon.projectiles.push(
+        shot(shell, box.x, box.y! + 2, box.z + box.depth / 2 + 1),
+      );
+    core.step(0.02);
+  };
+  hit("ap");
+  hit("smoke");
+  assert.equal(core.view().weapon.structures.length, 0);
+  hit("he");
+  assert.equal(core.view().weapon.structures[0].damage, 90);
+  assert.ok(core.battlefield.cover.includes(box));
+  const partial = core.snapshot();
+  hit("he");
+  const destroyed = core.snapshot();
+  assert.ok(!core.battlefield.cover.includes(box));
+  assert.equal(core.battlefield.cover.length, battlefield.cover.length - 1);
+  core.restore(partial);
+  assert.ok(core.battlefield.cover.includes(box));
+  core.restore(destroyed);
+  assert.ok(!core.battlefield.cover.includes(box));
+  const bad = JSON.parse(destroyed);
+  bad.weapon.structures[0].damage = 2;
+  assert.throws(() => core.restore(JSON.stringify(bad)));
+  start();
+  assert.equal(core.view().weapon.structures.length, 0);
+  assert.ok(core.battlefield.cover.includes(box));
+});
+
+test("rubble settles identically on late join and restores intact geometry", () => {
+  const box = battlefield.cover.find((c) => c.structure)!;
+  const hit = {
+    id: box.structure!.id,
+    x: box.x,
+    y: box.y! + 2,
+    z: box.z + box.depth / 2,
+    at: 1,
+    damage: 180,
+    collapsed: true,
+  };
+  function render(times: number[]) {
+    const scene = new THREE.Scene(),
+      building = new THREE.Group(),
+      rubble = new Rubble();
+    building.name = structureName(hit.id);
+    scene.add(building);
+    for (const time of times) rubble.update(scene, battlefield, [hit], time);
+    assert.equal(building.visible, false);
+    const mesh = scene.children[1] as THREE.InstancedMesh;
+    const result = Array.from(
+      mesh.instanceMatrix.array.slice(0, mesh.count * 16),
+    );
+    assert.ok(result.length > 0 && result.every(Number.isFinite));
+    rubble.update(scene, battlefield, [], 0);
+    assert.ok(building.visible);
+    assert.equal(scene.children.length, 1);
+    return result;
+  }
+  assert.deepEqual(render([1, 1.4, 2, 6]), render([20]));
+  assert.notDeepEqual(render([1]), render([6]));
+});
+
+test("ground bursts reach a building base without crossing intervening terrain", () => {
+  const flat = { minX: -10, minZ: -10, spacing: 20, elevations: [[0, 0], [0, 0]] };
+  const w = createWeaponState();
+  w.targets = [];
+  w.projectiles = [{ ...shot("he"), vy: -100, vz: 0 }];
+  const wall = {
+    x: 3, z: 0, width: 2, depth: 4, height: 6,
+    structure: { id: 0, durability: 180 },
+  };
+  stepWeapon(w, false, 0.02, 1, [wall], flat);
+  assert.equal(w.structures[0]?.damage, 54);
 });

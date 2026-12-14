@@ -47,7 +47,7 @@ test("裝填中斷可續接，砲手就緒後射擊敵車，再退殼裝下一�
       .toBe(true);
     await expect(crew.gunner.getByTestId("shot-count")).toHaveText("1");
     await expect(crew.gunner.getByTestId("target-status")).toContainText(
-      "四號 H 型 100/200",
+      "四號 H 型 110/200",
     );
     await expect(crew.loader.getByTestId("chamber-state")).toHaveText("空膛");
     const ejection = await crew.loader.evaluate(() => {

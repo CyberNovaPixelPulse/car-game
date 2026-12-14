@@ -197,7 +197,8 @@ export const BOCAGE_LEVEL: OccupationLevel = {
     limit: BOCAGE_LIMIT,
     tankRadius: 3.4,
     terrain: BOCAGE_TERRAIN,
-    cover: BOCAGE_COVER.map(({ x, y, z, width, depth, height }) => ({
+    cover: BOCAGE_COVER.map(({ kind, x, y, z, width, depth, height }, id) => ({
+      structure: kind === "hedge" ? undefined : { id, durability: 180 },
       x,
       y,
       z,
