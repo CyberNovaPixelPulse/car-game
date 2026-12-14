@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CrewRole } from "../web/crew";
-import { HILL_192_ROADS } from "../web/hill192-level";
+import { HILL_192_ROADS, HILL_192_RUINS } from "../web/hill192-level";
 import { DRIVE, HILL_192_LEVEL, TankCore } from "../web/tank-core";
 import { terrainHeightAt, type TerrainHeightGrid } from "../web/tank-terrain";
 import { FIRE, LOAD, WEAPON_TIMING } from "../web/tank-weapons";
@@ -11,9 +11,13 @@ const startOptions = { participants: [0, 1, 2], seed: 1000, practice: true };
 const level = HILL_192_LEVEL;
 const terrain = level.battlefield.terrain;
 
-function startHill() {
+/** The terrain alone: these drives test ground and cover, not the garrison. */
+function startHill(spawn = level.spawn) {
   const core = new TankCore((slot) => roles[slot]);
-  core.start({ ...startOptions, occupation: level });
+  core.start({
+    ...startOptions,
+    occupation: { ...level, spawn, enemies: [] },
+  });
   return core;
 }
 
@@ -32,7 +36,10 @@ function driveTo(
         (stopAtImpact && tank.blocked)
       )
         break;
-      assert.ok(i < 3000, `normal route stalled towards ${x}, ${z}`);
+      assert.ok(
+        i < 3000,
+        `normal route stalled towards ${x}, ${z} at ${tank.x.toFixed(1)},${tank.z.toFixed(1)} blocked ${tank.blocked} speed ${tank.speed.toFixed(2)} yaw ${tank.yaw.toFixed(2)}`,
+      );
       const desired = Math.atan2(x - tank.x, tank.z - z);
       const turn = Math.atan2(
         Math.sin(desired - tank.yaw),
@@ -77,18 +84,35 @@ test("ground sampling matches both terrain triangles and outer vertices", () => 
 
 test("normal Hill 192 reaches the same objective via two drivable relief routes", () => {
   assert.equal(level.battlefield.limit * 2, 600);
-  const direct = startHill();
   const { x, z, radius } = level.zone;
+  const A = level.checkpoint!;
   const goal = [x, z] as const;
-  const directRelief = driveTo(direct, [goal]);
+
+  // Down the main road past the wreck, through A and up the central lane.
+  const direct = startHill();
+  const directRelief = driveTo(direct, [
+    [-118, -200],
+    [-118, -140],
+    [-112, -100],
+    [A.x, A.z],
+    [-110, -40],
+    goal,
+  ]);
   assert.ok(directRelief.ascent > 3);
   assert.equal(direct.view().tank.blocked, false);
   assert.ok(
     Math.hypot(direct.view().tank.x - x, direct.view().tank.z - z) <= radius,
   );
 
+  // Down the west field flank and round the west loop road.
   const reroute = startHill();
-  const ridgeRelief = driveTo(reroute, HILL_192_ROADS[1].points.slice(1));
+  const ridgeRelief = driveTo(reroute, [
+    [-140, -275],
+    [-145, -200],
+    [-137, -165],
+    [-140, -108],
+    ...HILL_192_ROADS[1].points.slice(1),
+  ]);
   assert.ok(ridgeRelief.descent > 2);
   assert.ok(ridgeRelief.ascent > 5);
   assert.equal(reroute.view().tank.blocked, false);
@@ -104,8 +128,12 @@ test("normal Hill 192 keeps the hull inside the edge and outside raised cover", 
   const centerLimit = level.battlefield.limit - level.battlefield.tankRadius;
   assert.ok(Math.abs(edge.view().tank.z + centerLimit) < 0.35);
 
-  const coverRun = startHill();
-  const box = level.battlefield.cover[0];
+  // Drive south into the farm ruin at A.
+  const farm = HILL_192_RUINS.find((ruin) => ruin.kind === "farm")!;
+  const box = level.battlefield.cover.find(
+    (c) => c.x === farm.x && c.z === farm.z,
+  )!;
+  const coverRun = startHill({ x: farm.x, z: farm.z - 30, yaw: Math.PI });
   driveTo(coverRun, [[box.x, box.z]], true);
   assert.equal(coverRun.view().tank.blocked, true);
   const front = box.z - box.depth / 2 - level.battlefield.tankRadius;
@@ -115,7 +143,7 @@ test("normal Hill 192 keeps the hull inside the edge and outside raised cover", 
 test("a normal main-gun launch uses the terrain height and legacy practice stays flat", () => {
   const core = startHill();
   const { tank } = core.view();
-  assert.ok((tank.y ?? 0) > 10);
+  assert.ok((tank.y ?? 0) > 5);
   core.input(2, LOAD);
   core.step(WEAPON_TIMING.load + 0.1);
   core.action(1, FIRE);

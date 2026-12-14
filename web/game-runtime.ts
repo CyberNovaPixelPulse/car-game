@@ -236,6 +236,23 @@ export class GameRuntime {
     this.previous = this.now();
   }
 
+  /** A lost occupation whose checkpoint fell may resume from the checkpoint. */
+  get canRestartFromCheckpoint() {
+    return this.mode === "practice" && this.core.canRestartFromCheckpoint;
+  }
+
+  /** Resume on the secured checkpoint in the same scene and crew role. */
+  restartFromCheckpoint(seed = crypto.getRandomValues(new Uint32Array(1))[0]) {
+    const role = this.practiceCrew?.roleOf(0);
+    if (!this.canRestartFromCheckpoint || !role) return false;
+    this.localPaused = false;
+    this.held = 0;
+    this.practiceCrew = new PracticeCrew(this.core, role, true);
+    this.core.restartFromCheckpoint(seed);
+    this.previous = this.now();
+    return true;
+  }
+
   switchPracticeRole(role: CrewRole) {
     if (this.mode === "practice" && this.localPaused)
       this.practiceCrew?.switchRole(role);
