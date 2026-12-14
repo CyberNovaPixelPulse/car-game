@@ -42,6 +42,13 @@ export const MG_AIMING = {
   pitchSpeed: 0.6,
   minPitch: -0.6,
   maxPitch: 0.8,
+  /**
+   * The roof pintle traverses 270°: this far either side of the turret's
+   * front, radians. The quarter straight back is dead ground for it; to fire
+   * there the loader would have to stand forward on the turret roof among
+   * the hatches.
+   */
+  arc: (Math.PI * 3) / 4,
 } as const;
 export const JAM_RULES = {
   chance: 0.25,
@@ -69,8 +76,8 @@ export const BALLISTICS = {
   lifetime: 5,
 } as const;
 /**
- * Driver's fixed bow machine gun (.30 cal M1919 in the hull ball mount).
- * It points along the hull; against armour it is little more than noise.
+ * Driver's bow machine gun (.30 cal M1919 in the hull ball mount), laid with
+ * the arrow keys; against armour it is little more than noise.
  */
 export const BOW_MG = {
   interval: 0.12,
@@ -81,6 +88,16 @@ export const BOW_MG = {
   cooling: 0.35,
   /** Hull-local mount: right of centre, at the front glacis. */
   mount: { right: 0.62, forward: 2.35, height: 1.55 },
+  /**
+   * How far the ball mount swings from straight ahead, radians, relative to
+   * the hull: a little inside what the driver's slit shows (DRIVER_VIEW, 42°
+   * either side and 12° up and down), so wherever it points he can see.
+   */
+  traverse: (36 * Math.PI) / 180,
+  elevation: (10 * Math.PI) / 180,
+  /** Radians per second while an arrow key is held. */
+  yawSpeed: 0.8,
+  pitchSpeed: 0.45,
 } as const;
 /**
  * Loader's M2HB .50 cal: ~420 rounds/min, the cadence of the crew's own
@@ -96,6 +113,30 @@ export const MG_RULES = {
   damage: 1.45,
   range: 100,
 } as const;
+/**
+ * How the loader changes the M2's belt, in seconds from the start of the
+ * host's reload: his left hand goes down to the ammunition can, draws the
+ * new belt's first round up into the feedway, slams the feed cover and racks
+ * the retracting slide once (the first pull of public/audio/mg-charge.mp3).
+ * Presentation only; MG_RULES.reload alone decides when the gun fires again.
+ */
+export const MG_RELOAD_MOTION = (() => {
+  const pull = Math.max(0.55, MG_RULES.reload - 0.5);
+  return {
+    /** His hand is at the can and takes the belt's first round. */
+    grab: 0.18,
+    /** That round is in the feedway. */
+    lift: pull - 0.23,
+    /** The feed cover is slammed shut on it. */
+    cover: pull - 0.19,
+    /** The slide pulled, held back, let go. */
+    pull,
+    back: pull + 0.18,
+    release: pull + 0.32,
+    /** His hand is back on the grip. */
+    done: pull + 0.7,
+  };
+})();
 export const SMOKE_SECONDS = 8;
 export const SMOKE_RADIUS = 5;
 export const LAST_SEEN_SECONDS = 2.5;

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CrewRole } from "../web/crew";
-import { DRIVE, TankCore } from "../web/tank-core";
+import { AIM, DRIVE, TankCore } from "../web/tank-core";
+import { AIMING } from "../web/tank-settings";
 import { FIRE, LOAD, WEAPON_TIMING } from "../web/tank-weapons";
 
 const driver = 0;
@@ -73,4 +74,32 @@ test("pausing freezes battle time and preserves an in-progress load", () => {
   core.step(0.5);
   assert.ok(core.view().time > time);
   assert.ok(core.view().weapon.loadProgress > loadProgress);
+});
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+test("the turret and the roof gun keep their bearing while the hull turns under them", () => {
+  const core = startBattle();
+  const state = core.view();
+  const gunBearing = () => state.tank.yaw + state.turret.yaw;
+  const mgBearing = () => state.tank.yaw + state.weapon.mg.yaw;
+  const gun = gunBearing(),
+    mg = mgBearing();
+  core.input(driver, DRIVE.forward | DRIVE.right);
+  core.step(2);
+  core.input(driver, DRIVE.left);
+  core.step(1.5);
+  // The hull has swung well round; the guns still point where they did.
+  assert.ok(Math.abs(wrap(state.tank.yaw)) > 0.3);
+  assert.ok(Math.abs(wrap(gunBearing() - gun)) < 1e-9);
+  assert.ok(Math.abs(wrap(mgBearing() - mg)) < 1e-9);
+  // The gunner still traverses at his own rate on top of it.
+  core.input(driver, DRIVE.right);
+  core.input(gunner, AIM.right);
+  core.step(1.5);
+  core.input(gunner, 0);
+  core.step(1);
+  const traversed = wrap(gunBearing() - gun);
+  assert.ok(traversed > 0.5 && traversed < AIMING.maxYawRate * 1.5 + 1e-9);
+  assert.ok(state.turret.yaw >= 0 && state.turret.yaw < Math.PI * 2);
 });

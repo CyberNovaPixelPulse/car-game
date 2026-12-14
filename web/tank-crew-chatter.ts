@@ -1,5 +1,6 @@
 import type { TankState } from "./tank-core";
 import type { ShellType } from "./tank-weapons";
+import { volume } from "./tank-volume";
 
 /**
  * Crew intercom chatter in the style of a WWII Sherman crew: the commander's
@@ -374,7 +375,9 @@ export class CrewChatter {
     utterance.lang = voice?.lang ?? "en-US";
     utterance.pitch = style.pitch;
     utterance.rate = style.rate;
-    utterance.volume = 1;
+    // Speech plays outside WebAudio, so it takes the player's volume here.
+    const level = volume();
+    utterance.volume = Math.max(0, Math.min(1, level.master * level.voice));
     speechSynthesis.cancel();
     speechSynthesis.speak(utterance);
     this.speaking = line;

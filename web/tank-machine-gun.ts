@@ -1,5 +1,6 @@
 import { terrainSegmentHit, type TerrainHeightGrid } from "./tank-terrain";
-import { MG_RULES, BOW_MG, FIRING_FEEDBACK } from "./tank-settings";
+import { cannonWorldPose, hullPoint, type HullPose } from "./tank-world-pose";
+import { MG_AIMING, MG_RULES, BOW_MG, FIRING_FEEDBACK } from "./tank-settings";
 import {
   nearestHostileHit,
   loaderCanWork,
@@ -10,7 +11,39 @@ import {
 export const MG_FIRE = 64;
 /** Driver's held bow-gun trigger. */
 export const BOW_FIRE = 128;
+/** Driver's held arrow keys, laying the bow gun. */
+export const BOW_AIM = { up: 256, down: 512, left: 1024, right: 2048 } as const;
+export const BOW_AIM_KEYS =
+  BOW_AIM.up | BOW_AIM.down | BOW_AIM.left | BOW_AIM.right;
 export { MG_RULES } from "./tank-settings";
+/**
+ * Keep the roof gun inside its 270° of traverse (MG_AIMING.arc either side
+ * of the turret's front). Both bearings are on the hull, radians; the gun
+ * comes back in [0, 2π), and `stop` says which stop it is held against:
+ * -1 the left, 1 the right, 0 neither. The turret traversing into a stop
+ * carries the gun round with it.
+ */
+export function withinArc(gunYaw: number, turretYaw: number) {
+  const off = Math.atan2(
+    Math.sin(gunYaw - turretYaw),
+    Math.cos(gunYaw - turretYaw),
+  );
+  const stop = off > MG_AIMING.arc ? 1 : off < -MG_AIMING.arc ? -1 : 0;
+  if (!stop) return { yaw: gunYaw, stop };
+  const yaw = turretYaw + stop * MG_AIMING.arc;
+  return { yaw: ((yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), stop };
+}
+
+/** Which stop the roof gun is resting against, if any: -1 left, 1 right, 0 neither. */
+export function gunAtStop(gunYaw: number, turretYaw: number) {
+  const off = Math.atan2(
+    Math.sin(gunYaw - turretYaw),
+    Math.cos(gunYaw - turretYaw),
+  );
+  return Math.abs(off) >= MG_AIMING.arc - 1e-3 ? Math.sign(off) : 0;
+}
+
+/** Where the loader's eye is on the roof (loaderEye) and the gun's world bearing and elevation. */
 interface Pose {
   x: number;
   y?: number;
@@ -67,7 +100,8 @@ export function stepMachineGun(
     belt.rounds--;
     if (belt.rounds === 0) belt.reloadUntil = now + MG_RULES.reload;
     mg.flashUntil = now + FIRING_FEEDBACK.machineGun;
-    const y = (pose.y ?? 0) + 3.1;
+    // Traced from the loader's eye, which his sight is centred on.
+    const y = pose.y ?? 0;
     const from = [pose.x, y, pose.z];
     // Recoil on the pintle: each round leaves a little off the line, and a
     // long burst shakes the gun wider and walks it upward. Deterministic per
@@ -107,18 +141,34 @@ export function stepMachineGun(
   }
 }
 
-/** Host-owned bow gun: fixed along the hull, nearly harmless to armour. */
+/**
+ * Host-owned bow gun, laid by the driver's arrow keys (`aim`, BOW_AIM bits)
+ * within the ball mount's swing; nearly harmless to armour.
+ */
 export function stepBowGun(
   w: WeaponState,
-  tank: { x: number; y?: number; z: number; yaw: number },
+  tank: HullPose,
   held: boolean,
   dt: number,
   now: number,
   cover: readonly Cover[],
   terrain?: TerrainHeightGrid,
+  aim = 0,
 ) {
   const bow = (w.bow ??= createBowGun());
   bow.tracers = bow.tracers.filter((t) => t.until > now);
+  const sweep = (more: number, less: number) =>
+    Number(Boolean(aim & more)) - Number(Boolean(aim & less));
+  const clamp = (v: number, limit: number) =>
+    Math.max(-limit, Math.min(limit, v));
+  bow.yaw = clamp(
+    (bow.yaw ?? 0) + sweep(BOW_AIM.right, BOW_AIM.left) * dt * BOW_MG.yawSpeed,
+    BOW_MG.traverse,
+  );
+  bow.pitch = clamp(
+    (bow.pitch ?? 0) + sweep(BOW_AIM.up, BOW_AIM.down) * dt * BOW_MG.pitchSpeed,
+    BOW_MG.elevation,
+  );
   if (now < bow.coolUntil) {
     bow.heat = Math.min(1, (bow.coolUntil - now) / BOW_MG.cooldown);
     return;
@@ -133,16 +183,15 @@ export function stepBowGun(
     bow.shots++;
     bow.flashUntil = now + FIRING_FEEDBACK.machineGun;
     const { right, forward, height } = BOW_MG.mount;
-    const sin = Math.sin(tank.yaw),
-      cos = Math.cos(tank.yaw);
-    const from = [
-      tank.x + cos * right + sin * forward,
-      (tank.y ?? 0) + height,
-      tank.z + sin * right - cos * forward,
-    ];
-    // A little ball-mount wander so a burst walks rather than threads a needle.
-    const yaw = tank.yaw + Math.sin(bow.shots * 2.39) * 0.012;
-    const pitch = Math.cos(bow.shots * 1.73) * 0.008;
+    const mount = hullPoint(tank, right, height, forward);
+    const from = [mount.x, mount.y, mount.z];
+    // Laid in the hull's frame, so it rides the hull up and down slopes, with
+    // a little ball-mount wander so a burst walks rather than threads a needle.
+    const laid = cannonWorldPose(tank, {
+      yaw: bow.yaw + Math.sin(bow.shots * 2.39) * 0.012,
+      pitch: bow.pitch + Math.cos(bow.shots * 1.73) * 0.008,
+    });
+    const { yaw, pitch } = laid;
     const to = [
       from[0] + Math.sin(yaw) * Math.cos(pitch) * BOW_MG.range,
       from[1] + Math.sin(pitch) * BOW_MG.range,

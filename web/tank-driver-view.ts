@@ -24,6 +24,8 @@ export function driverView(tank: HullPose) {
     ...hullPoint(tank, right, height, forward),
     yaw: tank.yaw,
     pitch: tank.pitch ?? 0,
+    // The vision block is part of the hull: the driver sees all of its tilt.
+    roll: tank.roll ?? 0,
     horizontalFov: DRIVER_VIEW.horizontalFov,
     verticalFov: DRIVER_VIEW.verticalFov,
   };
