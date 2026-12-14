@@ -1,3 +1,4 @@
+import { HILL_192_LEVEL } from "../web/hill192-level";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
@@ -9,7 +10,7 @@ import {
   hullRollAlong,
 } from "../web/tank-battle-view";
 import { STILL_HEAD } from "../web/tank-camera-motion";
-import { DRIVE, HILL_192_LEVEL, TankCore } from "../web/tank-core";
+import { DRIVE, TankCore } from "../web/tank-core";
 import { DRIVER_VIEW, driverView } from "../web/tank-driver-view";
 import { applyHeadOffset } from "../web/tank-head-camera";
 import { restingHullPitch, restingHullRoll } from "../web/tank-suspension";

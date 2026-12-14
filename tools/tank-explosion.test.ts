@@ -19,7 +19,8 @@ THREE.TextureLoader.prototype.load = function () {
 } as typeof THREE.TextureLoader.prototype.load;
 
 const { BattleEffects } = await import("../web/tank-battle-effects.ts");
-const { HILL_192_LEVEL } = await import("../web/tank-core.ts");
+const { loadOccupationMap } = await import("../web/occupation-maps.ts");
+const { level: HILL_192_LEVEL } = await loadOccupationMap("hill-192");
 const { terrainHeightAt } = await import("../web/tank-terrain.ts");
 const { restingHullPitch, restingHullRoll } =
   await import("../web/tank-suspension.ts");

@@ -194,6 +194,7 @@ export class TracerRounds {
   }
 
   step(dt: number) {
+    if (!this.rounds.length) return;
     let n = 0;
     const tail = new THREE.Vector3(),
       head = new THREE.Vector3();
@@ -221,9 +222,13 @@ export class TracerRounds {
       n++;
       return true;
     });
-    for (const attribute of [this.tail, this.head, this.look, this.tint])
-      attribute.needsUpdate = true;
     this.geometry.instanceCount = n;
+    if (!n) return;
+    for (const attribute of [this.tail, this.head, this.look, this.tint]) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, n * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
   }
 
   clear() {

@@ -1,3 +1,4 @@
+import { setAttribute } from "./hud-dom";
 import { BATTLEFIELD, type TankState } from "./tank-core";
 import type { OccupationLevel } from "./tank-occupation";
 import { cannonWorldPose } from "./tank-world-pose";
@@ -100,15 +101,18 @@ export function mountBattleNavigation(
       }
     }
     const degrees = (yaw: number) => (((yaw * 180) / Math.PI) % 360).toFixed(1);
-    player.setAttribute(
+    setAttribute(
+      player,
       "transform",
       `translate(${state.tank.x.toFixed(2)} ${state.tank.z.toFixed(2)})`,
     );
-    hull.setAttribute(
+    setAttribute(
+      hull,
       "transform",
       `rotate(${degrees(state.tank.yaw)})${scale}`,
     );
-    gun.setAttribute(
+    setAttribute(
+      gun,
       "transform",
       `rotate(${degrees(cannonWorldPose(state.tank, state.turret).yaw)})${scale}`,
     );
@@ -121,18 +125,20 @@ export function mountBattleNavigation(
       if (!marker) {
         marker = document.createElementNS("http://www.w3.org/2000/svg", "rect");
         marker.classList.add("navigation-enemy");
-        marker.setAttribute("data-contact", String(contact.id));
-        marker.setAttribute("width", String(2.8 * symbolScale));
-        marker.setAttribute("height", String(2.8 * symbolScale));
+        setAttribute(marker, "data-contact", String(contact.id));
+        setAttribute(marker, "width", String(2.8 * symbolScale));
+        setAttribute(marker, "height", String(2.8 * symbolScale));
         contacts.appendChild(marker);
       }
-      marker.setAttribute("x", (contact.x - 1.4 * symbolScale).toFixed(2));
-      marker.setAttribute("y", (contact.z - 1.4 * symbolScale).toFixed(2));
-      marker.setAttribute(
+      setAttribute(marker, "x", (contact.x - 1.4 * symbolScale).toFixed(2));
+      setAttribute(marker, "y", (contact.z - 1.4 * symbolScale).toFixed(2));
+      setAttribute(
+        marker,
         "data-observation",
         contact.visible ? "current" : "stale",
       );
-      marker.setAttribute(
+      setAttribute(
+        marker,
         "opacity",
         contact.visible
           ? "1"
@@ -141,7 +147,8 @@ export function mountBattleNavigation(
               (state.time - contact.observedAt) / TEAM_INTEL_SECONDS
             ).toFixed(3),
       );
-      marker.setAttribute(
+      setAttribute(
+        marker,
         "aria-label",
         `${contact.visible ? "觀測敵車" : "最後已知敵車"} ${contact.kind === "panzer" ? "四號 H 型" : "虎式 I 型"}`,
       );

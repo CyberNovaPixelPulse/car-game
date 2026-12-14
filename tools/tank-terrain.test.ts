@@ -1,8 +1,9 @@
+import { HILL_192_LEVEL } from "../web/hill192-level";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CrewRole } from "../web/crew";
 import { HILL_192_ROADS, HILL_192_RUINS } from "../web/hill192-level";
-import { DRIVE, HILL_192_LEVEL, TankCore } from "../web/tank-core";
+import { DRIVE, TankCore } from "../web/tank-core";
 import { terrainHeightAt, type TerrainHeightGrid } from "../web/tank-terrain";
 import { FIRE, LOAD, WEAPON_TIMING } from "../web/tank-weapons";
 

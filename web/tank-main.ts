@@ -2,9 +2,15 @@ import { RECONNECT_GRACE_MS } from "./tank-settings";
 import { MG_FIRE, BOW_FIRE, BOW_AIM } from "./tank-machine-gun";
 import { Session, type Room } from "./network";
 import { CREW_ROLES, ROLE_LABELS, ROLE_TASKS, type CrewRole } from "./crew";
+import { RemoteMotion } from "./remote-motion";
 import { GameRuntime } from "./game-runtime";
 import { DRIVE, AIM, type TankState } from "./tank-core";
-import { OCCUPATION_MAPS, occupationMap } from "./occupation-maps";
+import {
+  OCCUPATION_MAPS,
+  mapDetails,
+  loadOccupationMap,
+  occupationMap,
+} from "./occupation-maps";
 import type { OccupationLevelId } from "./tank-occupation";
 import { TankRoleViews } from "./tank-role-views";
 import {
@@ -35,7 +41,15 @@ const content = document.querySelector<HTMLElement>("#crew-content")!;
 const recovery = document.querySelector<HTMLElement>("#crew-recovery")!;
 const message = document.querySelector<HTMLElement>("#crew-message")!;
 const retryButton = document.querySelector<HTMLButtonElement>("#crew-retry")!;
-const session = new Session();
+// Both experiments require explicit development builds. Production keeps v7.
+const session = new Session({
+  coalesceStates:
+    import.meta.env.DEV && import.meta.env.VITE_COALESCE_STATES === "true",
+});
+const remoteMotion =
+  import.meta.env.DEV && import.meta.env.VITE_SMOOTH_MOTION === "true"
+    ? new RemoteMotion()
+    : undefined;
 retryButton.onclick = async () => {
   retryButton.hidden = true;
   await session.resumeSaved();
@@ -50,6 +64,7 @@ const core = runtime.presentation;
 const views = new TankRoleViews();
 let activeStation: ReturnType<typeof mountStation> | undefined;
 function clearStation() {
+  remoteMotion?.reset();
   vehicleAudio.reset();
   activeStation?.dispose();
   activeStation = undefined;
@@ -293,23 +308,22 @@ function practiceMenu(
   selected: CrewRole = "driver",
   occupation?: OccupationLevelId,
 ) {
-  const map = occupation && occupationMap(occupation);
+  const map = occupation && mapDetails(occupation);
   // Hill 192 keeps its original button id for existing browser checks.
   const mapButtonId = (id: OccupationLevelId) =>
     id === "hill-192" ? "practice-occupation" : `practice-occupation-${id}`;
   session.leave();
   menu();
   content.innerHTML = `<div class="plate-panel practice-select"><h2>單人練習</h2><p>選擇你的職位，其餘兩席由 AI 配合。使用實體鍵盤。</p>
-    <fieldset><legend>選擇關卡</legend><button id="practice-free" type="button" aria-pressed="${!occupation}">自由練習</button>${OCCUPATION_MAPS.map(({ level, title }) => `<button id="${mapButtonId(level.id)}" type="button" aria-pressed="${level.id === occupation}">${title}</button>`).join("")}</fieldset>
+    <fieldset><legend>選擇關卡</legend><button id="practice-free" type="button" aria-pressed="${!occupation}">自由練習</button>${OCCUPATION_MAPS.map(({ id, title }) => `<button id="${mapButtonId(id)}" type="button" aria-pressed="${id === occupation}">${title}</button>`).join("")}</fieldset>
     <fieldset><legend>選擇你的職位</legend>${CREW_ROLES.map((role) => `<button type="button" data-practice-role="${role}" aria-pressed="${role === selected}">擔任${ROLE_LABELS[role]}</button>`).join("")}</fieldset>
     <p>${map ? map.briefing : "先自由熟悉操作，準備好再開始交戰。"}</p>
     <button id="practice-begin" type="button">${occupation ? "開始占領戰" : "開始練習"}</button><button id="practice-back" class="secondary" type="button">返回首頁</button></div>`;
   content.querySelector<HTMLButtonElement>("#practice-free")!.onclick = () =>
     practiceMenu(selected);
-  for (const { level } of OCCUPATION_MAPS)
-    content.querySelector<HTMLButtonElement>(
-      `#${mapButtonId(level.id)}`,
-    )!.onclick = () => practiceMenu(selected, level.id);
+  for (const { id } of OCCUPATION_MAPS)
+    content.querySelector<HTMLButtonElement>(`#${mapButtonId(id)}`)!.onclick =
+      () => practiceMenu(selected, id);
   content
     .querySelectorAll<HTMLButtonElement>("[data-practice-role]")
     .forEach(
@@ -322,10 +336,10 @@ function practiceMenu(
   content.querySelector<HTMLButtonElement>("#practice-back")!.onclick = menu;
 }
 
-function enterPractice(
+async function enterPractice(
   role: CrewRole,
   preserve = false,
-  occupation = core.view().occupation?.levelId,
+  occupation = preserve ? core.view().occupation?.levelId : undefined,
 ) {
   const previousRole = practiceRole;
   if (preserve) runtime.pausePractice(true);
@@ -334,6 +348,29 @@ function enterPractice(
   if (!preserve) {
     practiceMatch = Symbol();
     practiceRole = role;
+  }
+  const context = { match: practiceMatch!, role };
+  document.documentElement.dataset.surface = "manual";
+  content.innerHTML = `<div class="plate-panel"><h2>${occupation ? mapDetails(occupation).title : "單人練習"}</h2><p role="status">正在準備${ROLE_LABELS[role]}工作畫面…</p><button id="practice-cancel">取消準備</button></div>`;
+  content.querySelector<HTMLButtonElement>("#practice-cancel")!.onclick = () =>
+    preserve && previousRole
+      ? enterPractice(previousRole, true)
+      : practiceMenu(role, occupation);
+  if (!preserve) {
+    try {
+      if (occupation)
+        await Promise.all([
+          // Scenery imports the decoded height grid. Only warm role code here.
+          loadOccupationMap(occupation),
+          views.loadScenes(role),
+        ]);
+    } catch (cause) {
+      if (context.match !== practiceMatch) return;
+      practiceMenu(role, occupation);
+      message.textContent = "地圖準備失敗，請重新開始以重試。" + String(cause);
+      return;
+    }
+    if (context.match !== practiceMatch) return;
     runtime.startPractice(
       crypto.getRandomValues(new Uint32Array(1))[0],
       role,
@@ -341,13 +378,6 @@ function enterPractice(
     );
     runtime.pausePractice(true);
   }
-  const context = { match: practiceMatch!, role };
-  document.documentElement.dataset.surface = "manual";
-  content.innerHTML = `<div class="plate-panel"><h2>${occupation ? occupationMap(occupation).title : "單人練習"}</h2><p role="status">正在準備${ROLE_LABELS[role]}工作畫面…</p><button id="practice-cancel">取消準備</button></div>`;
-  content.querySelector<HTMLButtonElement>("#practice-cancel")!.onclick = () =>
-    preserve && previousRole
-      ? enterPractice(previousRole, true)
-      : practiceMenu(role, occupation);
   void views.prepare(context, core.view(), {
     onReady: () => {
       const surface = station(role);
@@ -452,7 +482,7 @@ function station(role: CrewRole) {
           menu();
         },
     onReturn: practice
-      ? () => void enterPractice(role)
+      ? () => void enterPractice(role, false, core.view().occupation?.levelId)
       : () => session.returnToLobby(),
     checkpointRestart: practice?.occupation?.checkpoint && {
       available: () => runtime.canRestartFromCheckpoint,
@@ -537,11 +567,25 @@ core.present = (state) => {
     mechanicalAudio.reset();
     soundedDamage = undefined;
   } else presentBattleAudio(state, station.role);
+  let display = state;
+  if (remoteMotion) {
+    if (
+      runtime.mode === "online" &&
+      !session.isHost &&
+      session.room?.phase === "battle" &&
+      !runtime.paused &&
+      !runtime.awaitingFirstSnapshot &&
+      !document.hidden
+    )
+      display = remoteMotion.display(state, performance.now());
+    else remoteMotion.reset();
+  }
   views.render(
-    state,
+    display,
     runtime.paused || runtime.awaitingFirstSnapshot,
     motionPreferences,
     held,
+    runtime.mode === "practice" && runtime.paused,
   );
 };
 const driveKeys: Record<string, number> = {

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { disposeArt } from "./tank-art-materials";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { TankState } from "./tank-core";
 import { buildBrowning } from "./tank-vehicle-model";
@@ -99,6 +100,7 @@ export class M2Mount {
   private knob?: THREE.Object3D;
   private belt?: M2Belt;
   private arm: CrewArm;
+  private readonly armMaterials = new ArmMaterials();
   private rackPending = false;
   /** When the latest belt change began, on the shared clock. */
   private reloadAt = -100;
@@ -122,6 +124,7 @@ export class M2Mount {
   dispose() {
     // Detach cached GLB parts before scene disposal closes shared bitmaps.
     this.arm.dispose();
+    this.armMaterials.dispose();
   }
 
   constructor(
@@ -131,7 +134,7 @@ export class M2Mount {
   ) {
     this.arm = new CrewArm(
       -1,
-      new ArmMaterials(),
+      this.armMaterials,
       camera,
       new THREE.Vector3(-0.8, -1, 0.35).normalize(),
       { manager },
@@ -149,7 +152,7 @@ export class M2Mount {
     new GLTFLoader(manager).load(
       "/art/weapons/m2hb.glb",
       (gltf) => {
-        if (disposed()) return;
+        if (disposed()) return disposeArt(gltf.scene);
         const art = gltf.scene;
         art.position.z = -MODEL_BACK;
         art.traverse((object) => {

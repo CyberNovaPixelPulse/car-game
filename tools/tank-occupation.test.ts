@@ -1,17 +1,13 @@
+import { HILL_192_LEVEL } from "../web/hill192-level";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CrewRole } from "../web/crew";
 import { GameRuntime } from "../web/game-runtime";
 import { Session } from "../web/network";
-import {
-  AIM,
-  BATTLEFIELD,
-  DRIVE,
-  HILL_192_LEVEL,
-  TankCore,
-} from "../web/tank-core";
+import { AIM, BATTLEFIELD, DRIVE, TankCore } from "../web/tank-core";
 import { BOCAGE_LEVEL } from "../web/bocage-level";
 import {
+  loadOccupationMap,
   occupationMap,
   occupationObjective,
   occupationRadio,
@@ -21,6 +17,10 @@ import {
 import type { OccupationLevel } from "../web/tank-occupation";
 import { FIRE } from "../web/tank-weapons";
 
+await Promise.all([
+  loadOccupationMap("hill-192"),
+  loadOccupationMap("bocage-village"),
+]);
 const roles: CrewRole[] = ["driver", "gunner", "loader"];
 const start = { participants: [0, 1, 2], seed: 1000, practice: true };
 // The focused rule fixtures stay small while the playable level is expanded.

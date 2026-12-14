@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { ammoPiece, loadAmmo, type AmmoPiece } from "./tank-ammo-art";
+import { SceneAmmo, loadAmmo, type AmmoPiece } from "./tank-ammo-art";
 import type { TankState } from "./tank-core";
 import { ENEMY_RULES } from "./tank-settings";
 
@@ -18,6 +18,7 @@ interface Flight {
  */
 export class ShellFlights {
   private flights = new Map<string, Flight>();
+  private ammo = new SceneAmmo();
   private tracerMap: THREE.CanvasTexture;
   private tracers: { us: THREE.SpriteMaterial; de: THREE.SpriteMaterial };
   private dir = new THREE.Vector3();
@@ -101,7 +102,7 @@ export class ShellFlights {
       this.flights.set(key, flight);
     }
     if (!flight.body) {
-      flight.body = ammoPiece(art);
+      flight.body = this.ammo.piece(art);
       if (flight.body) flight.root.add(flight.body);
     }
     flight.root.position.set(x, y, z);
@@ -114,6 +115,7 @@ export class ShellFlights {
   dispose() {
     for (const flight of this.flights.values()) this.scene.remove(flight.root);
     this.flights.clear();
+    this.ammo.dispose();
     this.tracerMap.dispose();
     this.tracers.us.dispose();
     this.tracers.de.dispose();

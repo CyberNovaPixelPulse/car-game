@@ -1,3 +1,4 @@
+import { setText, setIfChanged } from "./hud-dom";
 import { CREW_ROLES, ROLE_LABELS, type CrewRole } from "./crew";
 import { driverOpeningOnScreen } from "./tank-battle-view";
 import { battleProjection } from "./tank-battle-view";
@@ -120,8 +121,10 @@ function fitPracticePanel(
   );
   const value = `${height}px`;
   if (panel.style.maxHeight !== value) panel.style.maxHeight = value;
-  panel.dataset.scrollable = String(
-    panel.scrollHeight > panel.clientHeight + 1,
+  setIfChanged(
+    panel.dataset,
+    "scrollable",
+    String(panel.scrollHeight > panel.clientHeight + 1),
   );
 }
 
@@ -249,38 +252,43 @@ export function mountPracticeControls(
     present(state: TankState, frame: PracticeFrame) {
       const nextDriveLabel = driveLabel(frame.driverStopped);
       const nextFireLabel = fireLabel(frame.firing);
-      if (drive && drive.textContent !== nextDriveLabel)
-        drive.textContent = nextDriveLabel;
-      if (fire && fire.textContent !== nextFireLabel)
-        fire.textContent = nextFireLabel;
-      hint.hidden = !hints.checked;
-      hint.textContent = practiceHint(state, role);
-      warning.textContent = frame.gunnerStatus.startsWith("即將開火")
-        ? frame.gunnerStatus
-        : "";
-      warning.hidden = !warning.textContent;
-      if (driverStatus) driverStatus.textContent = frame.driverStatus;
-      if (gunnerStatus) gunnerStatus.textContent = frame.gunnerStatus;
-      if (loaderStatus) loaderStatus.textContent = frame.loaderStatus;
+      if (drive) setText(drive, nextDriveLabel);
+      if (fire) setText(fire, nextFireLabel);
+      setIfChanged(hint, "hidden", !hints.checked);
+      setText(hint, practiceHint(state, role));
+      setText(
+        warning,
+        frame.gunnerStatus.startsWith("即將開火") ? frame.gunnerStatus : "",
+      );
+      setIfChanged(warning, "hidden", !warning.textContent);
+      if (driverStatus) setText(driverStatus, frame.driverStatus);
+      if (gunnerStatus) setText(gunnerStatus, frame.gunnerStatus);
+      if (loaderStatus) setText(loaderStatus, frame.loaderStatus);
       if (state.occupation) {
-        status.textContent = state.battle.failed
-          ? "占領戰失敗・可重新開始"
-          : state.battle.won
-            ? `已控制${occupationMap(state.occupation.levelId).place}`
-            : `目標・控制小地圖上標記的${occupationObjective(state.occupation).name}`;
+        setText(
+          status,
+          state.battle.failed
+            ? "占領戰失敗・可重新開始"
+            : state.battle.won
+              ? `已控制${occupationMap(state.occupation.levelId).place}`
+              : `目標・控制小地圖上標記的${occupationObjective(state.occupation).name}`,
+        );
       } else if (round) {
         const active = state.weapon.targets.some((target) => target.hp > 0);
-        status.textContent = state.battle.failed
-          ? "練習失敗・可重新開始"
-          : frame.round === 0
-            ? "等待交戰・自由練習"
-            : `第 ${frame.round} 輪・${active ? "交戰中" : "目標已擊毀・等待下一輪"}`;
-        round.disabled = active || frame.paused || state.battle.failed;
-        round.textContent = active
-          ? "交戰中"
-          : frame.round
-            ? "下一輪"
-            : "開始交戰";
+        setText(
+          status,
+          state.battle.failed
+            ? "練習失敗・可重新開始"
+            : frame.round === 0
+              ? "等待交戰・自由練習"
+              : `第 ${frame.round} 輪・${active ? "交戰中" : "目標已擊毀・等待下一輪"}`,
+        );
+        setIfChanged(
+          round,
+          "disabled",
+          active || frame.paused || state.battle.failed,
+        );
+        setText(round, active ? "交戰中" : frame.round ? "下一輪" : "開始交戰");
       }
       fitPracticePanel(panel, surface, role, workPanels);
     },

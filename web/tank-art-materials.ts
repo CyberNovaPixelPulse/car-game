@@ -107,7 +107,7 @@ export function hullGeometry(
 }
 
 /** Dispose one exclusive resource owner. Sharing within that owner is released once.
- * Vehicle models never borrow geometry/materials/textures from other models. */
+ * Detach objects borrowing page-cached geometry or textures before traversing. */
 export function disposeArt(
   root: THREE.Object3D | THREE.Object3D[],
   extra: { materials?: THREE.Material[]; textures?: THREE.Texture[] } = {},
@@ -120,7 +120,9 @@ export function disposeArt(
     tree.traverse((object) => {
       if (object instanceof THREE.Light && "shadow" in object)
         (object.shadow as THREE.LightShadow | undefined)?.dispose();
-      if (!(object instanceof THREE.Mesh)) return;
+      // Occupation markers are LineLoops with their own geometry and material.
+      if (!(object instanceof THREE.Mesh || object instanceof THREE.Line))
+        return;
       if (object instanceof THREE.InstancedMesh) object.dispose();
       if (object instanceof THREE.SkinnedMesh) skeletons.add(object.skeleton);
       geometries.add(object.geometry);

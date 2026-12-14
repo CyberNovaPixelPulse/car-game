@@ -1,5 +1,13 @@
+import {
+  WreckEffects,
+  type GroundFire,
+  type Ember,
+} from "./tank-wreck-effects";
+import { BlastDebris, type BlastSurface } from "./tank-debris";
+import { ATLAS, Particles, random } from "./tank-particles";
 import * as THREE from "three";
-import { HILL_192_LEVEL, type TankState } from "./tank-core";
+import { occupationMap } from "./occupation-maps";
+import type { TankState } from "./tank-core";
 import type { SceneQuality } from "./tank-scene-quality";
 import { BOW_MG, MG_RULES } from "./tank-settings";
 import { M1919_TRACER, M2_TRACER, TracerRounds } from "./tank-tracers";
@@ -9,16 +17,7 @@ import { terrainHeightAt, type TerrainHeightGrid } from "./tank-terrain";
 import { restingHullPitch, restingHullRoll } from "./tank-suspension";
 import { hullPoint, type HullPose } from "./tank-world-pose";
 import type { EnemyTarget } from "./tank-weapons";
-import {
-  VENTS,
-  cookOffsBetween,
-  fireLevel,
-  gunSag,
-  hullHeave,
-  turretJolt,
-  wreckOf,
-  type WreckSpec,
-} from "./tank-wreck";
+import { gunSag, hullHeave, turretJolt, wreckOf } from "./tank-wreck";
 
 /**
  * Presentation-only battle effects in the spirit of arcade tank games:
@@ -40,73 +39,6 @@ const BUDGET: Record<
 };
 
 /**
- * Sprite cells in the two atlases rendered by tools/fx/make_fx_textures.py:
- * glow.png (additive, RGB on black) and smoke.png (lit, straight alpha).
- * Pixel rectangles with rows from the top; `flipbook` plays its cells over a
- * particle's life, otherwise each particle picks one cell at random.
- */
-const ATLAS = {
-  glow: { url: "/art/fx/glow.png", w: 2048, h: 2048 },
-  smoke: { url: "/art/fx/smoke.png", w: 2048, h: 1024 },
-} as const;
-/**
- * Cells baked by tools/fx/make_fx_textures.py, then the volumetric ones by
- * tools/fx/make_explosion_textures.py: the rolling `fireball` flipbook, the
- * billowing `smoke` lit from above and the same lit from below by fire
- * (`firelit`), and `spray`, fingers of thrown earth along +u (they run along
- * the particle's flight).
- */
-const SPRITES = {
-  fire: { x: 0, y: 0, w: 1024, h: 1024, cols: 8, rows: 8, flipbook: true },
-  fireball: {
-    x: 0,
-    y: 1024,
-    w: 2048,
-    h: 1024,
-    cols: 8,
-    rows: 4,
-    flipbook: true,
-  },
-  flash: { x: 1024, y: 0, w: 512, h: 512, cols: 2, rows: 2 },
-  glow: { x: 1536, y: 0, w: 256, h: 256, cols: 1, rows: 1 },
-  ring: { x: 1792, y: 0, w: 256, h: 256, cols: 1, rows: 1 },
-  spark: { x: 1536, y: 256, w: 512, h: 128, cols: 1, rows: 1 },
-  smoke: { x: 0, y: 0, w: 1024, h: 1024, cols: 4, rows: 4, lit: true },
-  dirt: { x: 1024, y: 0, w: 512, h: 512, cols: 2, rows: 2, lit: true },
-  firelit: { x: 1536, y: 0, w: 512, h: 512, cols: 2, rows: 2, lit: true },
-  spray: { x: 1024, y: 512, w: 1024, h: 512, cols: 2, rows: 2 },
-} as const;
-type SpriteName = keyof typeof SPRITES;
-const SPRITE_NAMES = Object.keys(SPRITES) as SpriteName[];
-
-interface Spawn {
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  life: number;
-  size: [number, number];
-  /** Start and end colour; alpha is the fourth channel. */
-  from: [number, number, number, number];
-  to: [number, number, number, number];
-  /** Velocity damping per second. */
-  drag?: number;
-  /** Downward acceleration; negative rises. */
-  gravity?: number;
-  spin?: number;
-  /** Atlas cell; defaults to the system's own (glow puff or lit smoke). */
-  sprite?: SpriteName;
-  /** Seconds of travel smeared behind the particle (sparks, streaks). */
-  stretch?: number;
-  /**
-   * Seconds it travels unseen before showing: soot that takes over from a
-   * flame moves with it until the flame chokes, then appears where it is.
-   */
-  delay?: number;
-}
-
-/** What a shell burst on. */
-type BlastSurface = "ground" | "armour" | "cover";
-
-/**
  * The middle of each hull's engine deck, where a hit tank burns: right, up
  * and forward of its ground point, from the Blender builds (sherman.py's
  * engine doors, build_tank.py's Panzer IV engine roof and Tiger rear deck).
@@ -121,8 +53,6 @@ const ENGINE_DECK = {
 const WIND = new THREE.Vector3(0.85, 0, -0.35);
 const UP = new THREE.Vector3(0, 1, 0);
 
-const random = (min: number, max: number) => min + Math.random() * (max - min);
-
 /** Canvas-drawn decal textures (scorch marks); the sprites come from the atlases. */
 function texture(draw: (c: CanvasRenderingContext2D, size: number) => void) {
   const canvas = document.createElement("canvas");
@@ -131,300 +61,6 @@ function texture(draw: (c: CanvasRenderingContext2D, size: number) => void) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   return map;
-}
-
-/**
- * CPU-simulated, GPU-drawn camera-facing quads (instanced), with per-particle
- * atlas cell or flipbook frame, size, tint and spin; sparks stretch along
- * their screen-space velocity. Lit smoke keeps its baked top light upright.
- */
-class Particles {
-  readonly mesh: THREE.Mesh;
-  /** Ground height under a point; falling particles land on it. */
-  ground: (x: number, z: number) => number = () => 0;
-  /** Air the particles are carried on as their drag slows them. */
-  wind = new THREE.Vector3();
-  private count = 0;
-  private pos: Float32Array;
-  private vel: Float32Array;
-  private age: Float32Array;
-  private life: Float32Array;
-  private size: Float32Array;
-  private from: Float32Array;
-  private to: Float32Array;
-  private drag: Float32Array;
-  private gravity: Float32Array;
-  private spin: Float32Array;
-  private sprite: Uint8Array;
-  private cell: Uint16Array;
-  private stretch: Float32Array;
-  private outPos: THREE.InstancedBufferAttribute;
-  private outSize: THREE.InstancedBufferAttribute;
-  private outTint: THREE.InstancedBufferAttribute;
-  private outAngle: THREE.InstancedBufferAttribute;
-  private outRect: THREE.InstancedBufferAttribute;
-  private outMotion: THREE.InstancedBufferAttribute;
-  private geometry: THREE.InstancedBufferGeometry;
-  private material: THREE.ShaderMaterial;
-
-  constructor(
-    private capacity: number,
-    map: THREE.Texture,
-    private atlas: { w: number; h: number },
-    private fallback: SpriteName,
-    additive: boolean,
-  ) {
-    this.pos = new Float32Array(capacity * 3);
-    this.vel = new Float32Array(capacity * 3);
-    this.age = new Float32Array(capacity);
-    this.life = new Float32Array(capacity);
-    this.size = new Float32Array(capacity * 2);
-    this.from = new Float32Array(capacity * 4);
-    this.to = new Float32Array(capacity * 4);
-    this.drag = new Float32Array(capacity);
-    this.gravity = new Float32Array(capacity);
-    this.spin = new Float32Array(capacity * 2);
-    this.sprite = new Uint8Array(capacity);
-    this.cell = new Uint16Array(capacity);
-    this.stretch = new Float32Array(capacity);
-    const geometry = new THREE.InstancedBufferGeometry();
-    geometry.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(
-        [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0],
-        3,
-      ),
-    );
-    geometry.setAttribute(
-      "uv",
-      new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2),
-    );
-    geometry.setIndex([0, 1, 2, 0, 2, 3]);
-    const attribute = (items: number) =>
-      new THREE.InstancedBufferAttribute(
-        new Float32Array(capacity * items),
-        items,
-      ).setUsage(THREE.DynamicDrawUsage);
-    this.outPos = attribute(3);
-    this.outSize = attribute(1);
-    this.outTint = attribute(4);
-    this.outAngle = attribute(1);
-    this.outRect = attribute(4);
-    this.outMotion = attribute(4);
-    geometry.setAttribute("offset", this.outPos);
-    geometry.setAttribute("size", this.outSize);
-    geometry.setAttribute("tint", this.outTint);
-    geometry.setAttribute("angle", this.outAngle);
-    geometry.setAttribute("rect", this.outRect);
-    geometry.setAttribute("motion", this.outMotion);
-    geometry.instanceCount = 0;
-    this.geometry = geometry;
-    this.material = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      toneMapped: !additive,
-      // Additive glow close to the lens is damped so the gunner's own shot
-      // reads as a flash, not a white screen.
-      uniforms: {
-        map: { value: map },
-        nearGlow: { value: additive ? 0.35 : 1 },
-      },
-      vertexShader: `attribute vec3 offset;
-        attribute float size;
-        attribute vec4 tint;
-        attribute float angle;
-        attribute vec4 rect;
-        attribute vec4 motion;
-        uniform float nearGlow;
-        varying vec4 vTint;
-        varying vec2 vUv;
-        void main() {
-          vec4 view = modelViewMatrix * vec4(offset, 1.0);
-          float depth = max(0.05, -view.z);
-          // Fade puffs that sit on the lens instead of filling the screen.
-          vTint = vec4(tint.rgb, tint.a * smoothstep(0.6, 2.4, depth) * mix(nearGlow, 1.0, smoothstep(2.0, 8.0, depth)));
-          vec2 across = vec2(cos(angle), sin(angle));
-          float span = size;
-          if (motion.w > 0.0) {
-            // Sparks: the quad runs along the screen-space velocity.
-            vec2 v = (modelViewMatrix * vec4(motion.xyz, 0.0)).xy;
-            float speed = length(v);
-            if (speed > 0.001) {
-              across = v / speed;
-              span = size + speed * motion.w;
-            }
-          }
-          vec2 up = vec2(-across.y, across.x);
-          view.xy += across * position.x * span + up * position.y * size;
-          gl_Position = projectionMatrix * view;
-          vUv = rect.xy + uv * rect.zw;
-        }`,
-      fragmentShader: `uniform sampler2D map;
-        varying vec4 vTint;
-        varying vec2 vUv;
-        void main() {
-          vec4 texel = texture2D(map, vUv);
-          float alpha = texel.a * vTint.a;
-          if (alpha < 0.004) discard;
-          gl_FragColor = vec4(vTint.rgb * texel.rgb, alpha);
-        }`,
-    });
-    this.mesh = new THREE.Mesh(geometry, this.material);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = additive ? 3 : 2;
-  }
-
-  get alive() {
-    return this.count;
-  }
-
-  spawn(s: Spawn) {
-    // When full, recycle a random slot rather than dropping the blast.
-    const i =
-      this.count < this.capacity
-        ? this.count++
-        : Math.floor(Math.random() * this.capacity);
-    this.pos.set([s.position.x, s.position.y, s.position.z], i * 3);
-    this.vel.set([s.velocity.x, s.velocity.y, s.velocity.z], i * 3);
-    this.age[i] = -(s.delay ?? 0);
-    this.life[i] = s.life;
-    this.size.set(s.size, i * 2);
-    this.from.set(s.from, i * 4);
-    this.to.set(s.to, i * 4);
-    this.drag[i] = s.drag ?? 0;
-    this.gravity[i] = s.gravity ?? 0;
-    const name = s.sprite ?? this.fallback;
-    const sprite = SPRITES[name];
-    this.sprite[i] = SPRITE_NAMES.indexOf(name);
-    this.cell[i] = Math.floor(Math.random() * sprite.cols * sprite.rows);
-    this.stretch[i] = s.stretch ?? 0;
-    // Baked top light must stay roughly upright; glows can turn any way.
-    const lit = "lit" in sprite && sprite.lit;
-    this.spin.set(
-      lit
-        ? [random(-0.3, 0.3), (s.spin ?? random(-0.4, 0.4)) * 0.3]
-        : [Math.random() * Math.PI * 2, s.spin ?? random(-1, 1)],
-      i * 2,
-    );
-  }
-
-  clear() {
-    this.count = 0;
-    this.geometry.instanceCount = 0;
-  }
-
-  step(dt: number) {
-    let i = 0;
-    while (i < this.count) {
-      this.age[i] += dt;
-      if (this.age[i] >= this.life[i]) {
-        this.move(this.count - 1, i);
-        this.count--;
-        continue;
-      }
-      const damping = Math.exp(-this.drag[i] * dt);
-      for (let k = 0; k < 3; k++) {
-        // Drag slows a particle to the wind's speed, not to a standstill.
-        const air = k === 0 ? this.wind.x : k === 1 ? this.wind.y : this.wind.z;
-        this.vel[i * 3 + k] = air + (this.vel[i * 3 + k] - air) * damping;
-        this.pos[i * 3 + k] += this.vel[i * 3 + k] * dt;
-      }
-      this.vel[i * 3 + 1] -= this.gravity[i] * dt;
-      // Debris bounces off the ground once instead of sinking through it.
-      if (this.gravity[i] > 0 && this.vel[i * 3 + 1] < 0) {
-        const floor = this.ground(this.pos[i * 3], this.pos[i * 3 + 2]) + 0.05;
-        if (this.pos[i * 3 + 1] < floor) {
-          this.pos[i * 3 + 1] = floor;
-          this.vel[i * 3 + 1] *= -0.25;
-          this.vel[i * 3] *= 0.5;
-          this.vel[i * 3 + 2] *= 0.5;
-        }
-      }
-      this.spin[i * 2] += this.spin[i * 2 + 1] * dt;
-      const shown = this.age[i] >= 0;
-      const t = shown ? this.age[i] / this.life[i] : 0;
-      // Quick fade-in, eased fade-out; nothing while still delayed.
-      const envelope = shown ? Math.min(1, t / 0.06) * (1 - t * t) : 0;
-      this.outPos.setXYZ(
-        i,
-        this.pos[i * 3],
-        this.pos[i * 3 + 1],
-        this.pos[i * 3 + 2],
-      );
-      this.outSize.setX(
-        i,
-        this.size[i * 2] +
-          (this.size[i * 2 + 1] - this.size[i * 2]) * Math.sqrt(t),
-      );
-      const mix = (k: number) =>
-        this.from[i * 4 + k] + (this.to[i * 4 + k] - this.from[i * 4 + k]) * t;
-      this.outTint.setXYZW(i, mix(0), mix(1), mix(2), mix(3) * envelope);
-      this.outAngle.setX(i, this.spin[i * 2]);
-      const sprite = SPRITES[SPRITE_NAMES[this.sprite[i]]];
-      const cells = sprite.cols * sprite.rows;
-      const cell =
-        "flipbook" in sprite && sprite.flipbook
-          ? Math.min(cells - 1, Math.floor(t * cells))
-          : this.cell[i];
-      const cw = sprite.w / sprite.cols,
-        ch = sprite.h / sprite.rows;
-      const px = sprite.x + (cell % sprite.cols) * cw,
-        py = sprite.y + Math.floor(cell / sprite.cols) * ch;
-      this.outRect.setXYZW(
-        i,
-        px / this.atlas.w,
-        1 - (py + ch) / this.atlas.h,
-        cw / this.atlas.w,
-        ch / this.atlas.h,
-      );
-      this.outMotion.setXYZW(
-        i,
-        this.vel[i * 3],
-        this.vel[i * 3 + 1],
-        this.vel[i * 3 + 2],
-        this.stretch[i],
-      );
-      i++;
-    }
-    for (const attribute of [
-      this.outPos,
-      this.outSize,
-      this.outTint,
-      this.outAngle,
-      this.outRect,
-      this.outMotion,
-    ]) {
-      attribute.needsUpdate = true;
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, Math.max(1, this.count) * attribute.itemSize);
-    }
-    this.geometry.instanceCount = this.count;
-  }
-
-  private move(from: number, to: number) {
-    if (from === to) return;
-    const copy = (array: Float32Array | Uint8Array | Uint16Array, n: number) =>
-      array.copyWithin(to * n, from * n, from * n + n);
-    copy(this.pos, 3);
-    copy(this.vel, 3);
-    copy(this.age, 1);
-    copy(this.life, 1);
-    copy(this.size, 2);
-    copy(this.from, 4);
-    copy(this.to, 4);
-    copy(this.drag, 1);
-    copy(this.gravity, 1);
-    copy(this.spin, 2);
-    copy(this.sprite, 1);
-    copy(this.cell, 1);
-    copy(this.stretch, 1);
-  }
-
-  dispose() {
-    this.geometry.dispose();
-    this.material.dispose();
-  }
 }
 
 export interface EffectAnchors {
@@ -436,6 +72,7 @@ export interface EffectAnchors {
 }
 
 export class BattleEffects {
+  private disposed = false;
   private glow: Particles;
   private smoke: Particles;
   /** Machine-gun rounds in flight. */
@@ -497,39 +134,16 @@ export class BattleEffects {
   private impacts = new Set<number>();
   private trails = new Map<number, THREE.Vector3>();
   private delayed: { at: number; run: () => void }[] = [];
-  /** Knocked-out tanks burning: their wreck and what has been spawned for it. */
-  private wrecks = new Map<
-    number,
-    { spec: WreckSpec; seen: number; flame: number; smoke: number }
-  >();
+  private wreckFX: WreckEffects;
   private recoilOffset = new THREE.Vector3();
-  /** Clods of earth thrown out of a crater, trailing dust as they fly. */
-  private clods: {
-    p: THREE.Vector3;
-    v: THREE.Vector3;
-    age: number;
-    life: number;
-    size: number;
-    trail: number;
-  }[] = [];
+  private debris: BlastDebris;
+  private get clods() {
+    return this.debris.clods;
+  }
   /** Small fires left burning in and around a crater or a wreck. */
-  private fires: {
-    p: THREE.Vector3;
-    size: number;
-    /** Flames until then; smoke only after. */
-    flames: number;
-    until: number;
-    flame: number;
-    smoke: number;
-  }[] = [];
+  private fires: GroundFire[] = [];
   /** Burning fragments that streak fire behind them, like fireworks. */
-  private embers: {
-    p: THREE.Vector3;
-    v: THREE.Vector3;
-    age: number;
-    life: number;
-    hot: boolean;
-  }[] = [];
+  private embers: Ember[] = [];
   /** Scorch marks left on the ground, draped over it (layDecal). */
   private decals: {
     mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
@@ -613,6 +227,26 @@ export class BattleEffects {
       false,
     );
     this.smoke.wind.copy(WIND);
+    this.debris = new BlastDebris(
+      this.smoke,
+      this.density,
+      this.n.bind(this),
+      this.decal.bind(this),
+    );
+    this.wreckFX = new WreckEffects({
+      smoke: this.smoke,
+      glow: this.glow,
+      density: this.density,
+      n: this.n.bind(this),
+      poseOf: this.poseOf.bind(this),
+      time: () => this.time,
+      wreckAge: this.wreckAge.bind(this),
+      flash: this.flash.bind(this),
+      decal: this.decal.bind(this),
+      ember: (e) => this.embers.push(e),
+      fire: (f) => this.fires.push(f),
+      delay: (d) => this.delayed.push(d),
+    });
     scene.add(this.smoke.mesh, this.glow.mesh);
     this.sparkShower = new SparkShower(budget.sparks);
     scene.add(this.sparkShower.mesh);
@@ -667,8 +301,8 @@ export class BattleEffects {
     if (level !== this.level) {
       this.level = level;
       const terrain =
-        level === HILL_192_LEVEL.id
-          ? HILL_192_LEVEL.battlefield.terrain
+        level === "hill-192"
+          ? occupationMap(level).level.battlefield.terrain
           : undefined;
       this.terrain = terrain;
       this.ground = terrain
@@ -777,7 +411,7 @@ export class BattleEffects {
         // The wreck's own fires take over from the ones on its hull.
         this.hullFires = this.hullFires.filter((f) => f.key !== t.id);
         this.damage.delete(t.id);
-        this.wreckBlast(t);
+        this.wreckFX.wreckBlast(t);
       }
       this.enemyFlash.set(t.id, t.flashUntil);
       this.enemyHp.set(t.id, t.hp);
@@ -903,7 +537,7 @@ export class BattleEffects {
 
     // Knocked-out tanks burn out: fires at their hatches and engine,
     // rounds cooking off, then a long smoulder.
-    if (dt > 0) this.tendWrecks(state, dt);
+    if (dt > 0) this.wreckFX.tendWrecks(state, dt);
 
     if (dt > 0) {
       this.embers = this.embers.filter((e) => {
@@ -928,7 +562,7 @@ export class BattleEffects {
         }
         return e.age < e.life && e.p.y > this.ground(e.p.x, e.p.z) + 0.05;
       });
-      this.flyClods(dt);
+      this.debris.flyClods(dt);
       this.tendFires(dt);
       this.tendHullFires(state, dt);
       this.tendDamage(state, dt);
@@ -1390,10 +1024,7 @@ export class BattleEffects {
     const earth = surface === "ground";
     this.blastFlash(at, s, surface);
     this.fireball(at, s, surface);
-    if (earth) this.earthThrown(at, s);
-    else this.debris(at, s, surface);
-    this.groundShock(at, s, floor, surface);
-    this.smokeColumn(at, s, surface);
+    this.debris.burst(at, s, floor, surface);
     // Burning fragments arcing out with fire trails.
     for (let i = 0; i < this.n(earth ? 6 : 11); i++)
       this.embers.push({
@@ -1548,299 +1179,6 @@ export class BattleEffects {
         gravity: -1.5,
         spin: random(-0.5, 0.5),
       });
-  }
-
-  /**
-   * Earth flung up out of the crater: fingers of soil in a fountain, clods
-   * that rain back trailing dust, a dust column climbing behind them.
-   */
-  private earthThrown(at: THREE.Vector3, s: number) {
-    const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-    // Fingers of soil, each a spray sprite running along its own flight.
-    for (let i = 0; i < this.n(9); i++) {
-      const lean = random(0, 0.85),
-        around = random(0, Math.PI * 2);
-      const dir = v3(
-        Math.sin(lean) * Math.cos(around),
-        Math.cos(lean),
-        Math.sin(lean) * Math.sin(around),
-      );
-      const brown = random(0.22, 0.34);
-      this.smoke.spawn({
-        sprite: "spray",
-        position: at.clone().addScaledVector(dir, 1.6 * s),
-        velocity: dir.multiplyScalar(random(18, 30) * Math.sqrt(s)),
-        life: random(0.9, 1.3),
-        size: [random(2.4, 3.4) * s, random(7, 9.5) * s],
-        // Sunlit as it thins, so it pales to tan rather than sky-grey.
-        from: [brown, brown * 0.8, brown * 0.6, 1],
-        to: [0.56, 0.47, 0.35, 0],
-        drag: 2.3,
-        gravity: 5,
-        stretch: 0.1,
-      });
-    }
-    // The dark core of the column: earth and smoke punched straight up.
-    for (let i = 0; i < this.n(7); i++) {
-      const brown = random(0.17, 0.25);
-      this.smoke.spawn({
-        position: at
-          .clone()
-          .add(
-            v3(
-              random(-0.5, 0.5),
-              random(0.5, 2),
-              random(-0.5, 0.5),
-            ).multiplyScalar(s),
-          ),
-        velocity: v3(
-          random(-1.5, 1.5),
-          random(12, 20) * Math.sqrt(s),
-          random(-1.5, 1.5),
-        ),
-        life: random(2.2, 3.4),
-        size: [random(2, 3) * s, random(7, 9) * s],
-        from: [brown, brown * 0.85, brown * 0.68, 0.9],
-        to: [brown + 0.22, brown + 0.18, brown + 0.14, 0],
-        drag: 2.6,
-        gravity: -0.3,
-        spin: random(-0.4, 0.4),
-      });
-    }
-    // Clods arcing out; each trails a thread of dust (flyClods).
-    for (let i = 0; i < this.n(16); i++) {
-      const lean = random(0.1, 0.95),
-        around = random(0, Math.PI * 2);
-      const v = v3(
-        Math.sin(lean) * Math.cos(around),
-        Math.cos(lean),
-        Math.sin(lean) * Math.sin(around),
-      ).multiplyScalar(random(8, 19) * Math.sqrt(s));
-      const size = random(0.22, 0.5) * Math.sqrt(s);
-      const life = random(1.4, 2.4);
-      this.clods.push({
-        p: at.clone(),
-        v: v.clone(),
-        age: 0,
-        life,
-        size,
-        trail: 0,
-      });
-      const brown = random(0.14, 0.24);
-      this.smoke.spawn({
-        sprite: "dirt",
-        position: at.clone(),
-        velocity: v,
-        life,
-        size: [size, size],
-        from: [brown, brown * 0.8, brown * 0.6, 1],
-        to: [brown, brown * 0.8, brown * 0.6, 1],
-        drag: 0.15,
-        gravity: 9.8,
-        spin: random(-6, 6),
-      });
-    }
-    // Fine earth raining back, smeared by its own speed.
-    for (let i = 0; i < this.n(26); i++)
-      this.smoke.spawn({
-        sprite: "dirt",
-        position: at.clone(),
-        velocity: v3(
-          random(-6, 6),
-          random(8, 20),
-          random(-6, 6),
-        ).multiplyScalar(Math.sqrt(s)),
-        life: random(1.2, 2),
-        size: [random(0.12, 0.3), random(0.12, 0.3)],
-        from: [0.14, 0.11, 0.08, 1],
-        to: [0.14, 0.11, 0.08, 1],
-        gravity: 11,
-        spin: random(-6, 6),
-        stretch: 0.02,
-      });
-    // The dust column the spray leaves standing.
-    for (let i = 0; i < this.n(12); i++) {
-      const brown = random(0.28, 0.38);
-      this.smoke.spawn({
-        position: at
-          .clone()
-          .add(
-            v3(random(-1, 1), random(0.5, 2), random(-1, 1)).multiplyScalar(s),
-          ),
-        velocity: v3(
-          random(-2.5, 2.5),
-          random(6, 14) * Math.sqrt(s),
-          random(-2.5, 2.5),
-        ),
-        life: random(3.5, 5.5),
-        size: [random(2.5, 3.5) * s, random(9, 12) * s],
-        from: [brown, brown * 0.85, brown * 0.66, 0.82],
-        to: [brown + 0.2, brown + 0.15, brown + 0.1, 0],
-        drag: 2.2,
-        gravity: -0.4,
-        spin: random(-0.4, 0.4),
-      });
-    }
-  }
-
-  /** Off armour or a wall: steel or stone flying, and a puff of grit. */
-  private debris(at: THREE.Vector3, s: number, surface: BlastSurface) {
-    const stone = surface === "cover";
-    for (let i = 0; i < this.n(stone ? 22 : 10); i++) {
-      const tone = stone ? random(0.35, 0.5) : random(0.12, 0.2);
-      this.smoke.spawn({
-        sprite: "dirt",
-        position: at.clone(),
-        velocity: new THREE.Vector3(
-          random(-1, 1),
-          random(0.2, 1.3),
-          random(-1, 1),
-        )
-          .normalize()
-          .multiplyScalar(random(7, 17) * Math.sqrt(s)),
-        life: random(1.2, 2.2),
-        size: [random(0.15, 0.4), random(0.15, 0.4)],
-        from: [tone, tone * 0.97, tone * 0.93, 1],
-        to: [tone, tone * 0.97, tone * 0.93, 1],
-        drag: 0.2,
-        gravity: 9.8,
-        spin: random(-8, 8),
-        stretch: 0.015,
-      });
-    }
-  }
-
-  /**
-   * The blast's breath along the ground. The pressure wave itself shows only
-   * in what it lifts: a thin ring of dust whipped off the ground that races
-   * out and stalls within a few metres, then the heavier skirt of dust
-   * rolling after it, over whatever the ground does; and the scorch.
-   */
-  private groundShock(
-    at: THREE.Vector3,
-    s: number,
-    floor: number,
-    surface: BlastSurface,
-  ) {
-    const earth = surface === "ground";
-    const near = at.y - floor < 2.5 * s;
-    if (!near) return;
-    const tone = earth ? [0.56, 0.49, 0.38] : [0.6, 0.58, 0.55];
-    const whip = this.n(36);
-    for (let i = 0; i < whip; i++) {
-      const a = (i / whip) * Math.PI * 2 + random(-0.09, 0.09);
-      const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      const x = at.x + out.x * 0.8 * s,
-        z = at.z + out.z * 0.8 * s;
-      this.smoke.spawn({
-        position: new THREE.Vector3(x, this.ground(x, z) + 0.3, z),
-        velocity: out
-          .multiplyScalar(random(28, 40) * Math.sqrt(s))
-          .setY(random(0.6, 1.6)),
-        life: random(0.6, 1),
-        size: [0.6 * s, random(2.6, 3.6) * s],
-        from: [tone[0] + 0.06, tone[1] + 0.06, tone[2] + 0.06, 0.5],
-        to: [tone[0] + 0.14, tone[1] + 0.14, tone[2] + 0.15, 0],
-        drag: 5.5,
-        gravity: -0.3,
-        spin: random(-0.5, 0.5),
-      });
-    }
-    const ring = this.n(24);
-    for (let i = 0; i < ring; i++) {
-      const a = (i / ring) * Math.PI * 2 + random(-0.1, 0.1);
-      const out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      const x = at.x + out.x * 1.2 * s,
-        z = at.z + out.z * 1.2 * s;
-      this.smoke.spawn({
-        position: new THREE.Vector3(x, this.ground(x, z) + 0.5, z),
-        velocity: out.multiplyScalar(random(9, 16) * s).setY(random(0.5, 1.5)),
-        life: random(1.8, 2.8),
-        size: [1.8 * s, random(6, 7.5) * s],
-        from: [tone[0], tone[1], tone[2], 0.6],
-        to: [tone[0] + 0.1, tone[1] + 0.11, tone[2] + 0.12, 0],
-        drag: 2.6,
-        gravity: -0.15,
-        spin: random(-0.4, 0.4),
-      });
-    }
-    if (surface !== "armour") this.decal(at, 2.4 * s, 16);
-  }
-
-  /** Smoke left hanging: dark and oily off burning steel, browner off earth. */
-  private smokeColumn(at: THREE.Vector3, s: number, surface: BlastSurface) {
-    const oily = surface !== "ground";
-    for (let i = 0; i < this.n(oily ? 8 : 5); i++) {
-      const dark = oily ? random(0.07, 0.12) : random(0.18, 0.26);
-      this.smoke.spawn({
-        position: at
-          .clone()
-          .add(
-            new THREE.Vector3(
-              random(-2, 2),
-              random(1, 3),
-              random(-2, 2),
-            ).multiplyScalar(s),
-          ),
-        velocity: new THREE.Vector3(
-          random(-2.5, 2.5),
-          random(3, 7),
-          random(-2.5, 2.5),
-        ),
-        delay: random(0.15, 0.6),
-        life: random(7, 11),
-        size: [3 * s, random(11, 14) * s],
-        from: [dark, dark * 0.96, dark * 0.92, 0.88],
-        to: [0.42, 0.4, 0.38, 0],
-        drag: 1.2,
-        gravity: -2.2,
-        spin: random(-0.3, 0.3),
-      });
-    }
-  }
-
-  /** Thrown clods fly on, each trailing dust; a landing kicks up a puff. */
-  private flyClods(dt: number) {
-    this.clods = this.clods.filter((c) => {
-      c.age += dt;
-      // Same flight as the clod's sprite (Particles.step, drag 0.15).
-      const damping = Math.exp(-0.15 * dt);
-      c.v.multiplyScalar(damping);
-      c.p.addScaledVector(c.v, dt);
-      c.v.y -= 9.8 * dt;
-      const floor = this.ground(c.p.x, c.p.z);
-      if (c.p.y <= floor + 0.05 && c.v.y < 0) {
-        this.smoke.spawn({
-          position: c.p.clone().setY(floor + 0.3),
-          velocity: new THREE.Vector3(c.v.x * 0.2, 1.2, c.v.z * 0.2),
-          life: random(1, 1.6),
-          size: [c.size * 2, c.size * 7],
-          from: [0.5, 0.44, 0.34, 0.55],
-          to: [0.6, 0.55, 0.46, 0],
-          drag: 2,
-          gravity: -0.2,
-        });
-        return false;
-      }
-      c.trail += dt;
-      while (c.trail > 0.045) {
-        c.trail -= 0.045;
-        if (Math.random() > this.density) continue;
-        const fade = 1 - c.age / c.life;
-        this.smoke.spawn({
-          position: c.p.clone(),
-          velocity: c.v.clone().multiplyScalar(0.08),
-          life: random(0.8, 1.3),
-          size: [c.size * 2, c.size * 6.5],
-          from: [0.38, 0.32, 0.25, 0.65 * fade + 0.2],
-          to: [0.56, 0.51, 0.43, 0],
-          drag: 1.8,
-          gravity: -0.15,
-          spin: random(-0.5, 0.5),
-        });
-      }
-      return c.age < c.life;
-    });
   }
 
   /** A hull as the scene draws it: ours as the host poses it, an enemy laid on the hill. */
@@ -2341,432 +1679,6 @@ export class BattleEffects {
       : { x: t.x, y: t.y, z: t.z, yaw: t.yaw };
   }
 
-  /**
-   * A point on a wreck in the world, in its own frame (right, up, forward):
-   * on the hull, or on the turret turned on its ring as the blast left it.
-   */
-  private wreckPoint(
-    t: EnemyTarget,
-    pose: HullPose,
-    [right, up, forward]: readonly [number, number, number],
-    onTurret = false,
-  ) {
-    if (!onTurret) {
-      const p = hullPoint(pose, right, up, forward);
-      return new THREE.Vector3(p.x, p.y, p.z);
-    }
-    const jolt = turretJolt(
-      this.wrecks.get(t.id)?.spec ?? wreckOf(t.id),
-      this.wreckAge(t.id, t.hp) ?? 0,
-    );
-    const yaw = t.turretYaw - t.yaw + jolt.slew;
-    const c = Math.cos(yaw),
-      s = Math.sin(yaw);
-    const r = right + jolt.shiftX,
-      f = forward - jolt.shiftZ;
-    const p = hullPoint(pose, r * c + f * s, up + jolt.lift, -r * s + f * c);
-    return new THREE.Vector3(p.x, p.y, p.z);
-  }
-
-  /** The hull's up and the way it faces, in the world, tilted on the hill. */
-  private hullAxes(pose: HullPose) {
-    const o = hullPoint(pose, 0, 0, 0);
-    const u = hullPoint(pose, 0, 1, 0);
-    const f = hullPoint(pose, 0, 0, 1);
-    return {
-      up: new THREE.Vector3(u.x - o.x, u.y - o.y, u.z - o.z),
-      ahead: new THREE.Vector3(f.x - o.x, f.y - o.y, f.z - o.z),
-    };
-  }
-
-  /**
-   * Flame blasting out of a hatch along `up` for `seconds`: a roaring jet
-   * of burning propellant with smoke rolling off its top, sparks in it.
-   */
-  private ventJet(
-    at: THREE.Vector3,
-    up: THREE.Vector3,
-    power: number,
-    seconds: number,
-  ) {
-    const burst = (fade: number) => {
-      const p = power * fade;
-      for (let i = 0; i < this.n(2); i++)
-        this.glow.spawn({
-          sprite: i === 0 ? "fireball" : "fire",
-          position: at
-            .clone()
-            .add(
-              new THREE.Vector3(random(-0.12, 0.12), 0, random(-0.12, 0.12)),
-            ),
-          velocity: up
-            .clone()
-            .multiplyScalar(random(8, 14) * Math.sqrt(p))
-            .add(
-              new THREE.Vector3(random(-1, 1), 0, random(-1, 1)).multiplyScalar(
-                1.2,
-              ),
-            ),
-          life: random(0.28, 0.45),
-          size: [0.55 * p + 0.2, (1.5 + random(0, 0.8)) * p],
-          from: [2.2, 1.7, 1.1, 1],
-          to: [1.2, 0.6, 0.35, 0.5],
-          drag: 2.2,
-          gravity: -1.5,
-          spin: random(-1.5, 1.5),
-          // Drawn out along its rush, so the jet reads as a jet.
-          stretch: 0.035,
-        });
-      if (Math.random() < 0.5 * this.density) {
-        const dark = random(0.05, 0.1);
-        this.smoke.spawn({
-          position: at.clone().addScaledVector(up, random(2, 3.5) * p),
-          velocity: up
-            .clone()
-            .multiplyScalar(random(2.5, 4.5))
-            .add(new THREE.Vector3(random(-0.6, 0.6), 0, random(-0.6, 0.6))),
-          life: random(3, 5),
-          size: [1.1 * p + 0.4, random(4, 6) * p + 1],
-          from: [dark, dark * 0.96, dark * 0.92, 0.85],
-          to: [0.4, 0.39, 0.37, 0],
-          drag: 1.1,
-          gravity: -1.2,
-          spin: random(-0.5, 0.5),
-        });
-      }
-      if (Math.random() < 0.4 * this.density)
-        this.embers.push({
-          p: at.clone(),
-          v: up
-            .clone()
-            .multiplyScalar(random(9, 15))
-            .add(new THREE.Vector3(random(-3, 3), 0, random(-3, 3))),
-          age: 0,
-          life: random(0.5, 1.1),
-          hot: Math.random() < 0.5,
-        });
-    };
-    const ticks = Math.max(1, Math.round(seconds / 0.05));
-    for (let k = 0; k < ticks; k++) {
-      // Full at once, roaring on, then guttering.
-      const fade = 1 - 0.65 * (k / ticks) ** 2;
-      if (k === 0) burst(fade);
-      else
-        this.delayed.push({ at: this.time + k * 0.05, run: () => burst(fade) });
-    }
-  }
-
-  /**
-   * The moment a tank is knocked out: the charges in its racks go up inside.
-   * Flame and smoke blast out of every hatch and round the turret ring as
-   * the turret lifts, the engine louvres cough smoke, sparks and bits of kit
-   * fly and the hull's jolt shakes the dust off the ground round it. The
-   * light of it flickers over the field. No fireball over the whole tank:
-   * the armour holds the blast in and it comes out where it can.
-   */
-  private wreckBlast(t: EnemyTarget) {
-    const pose = this.poseOf(t);
-    const vents = VENTS[t.kind];
-    const { up } = this.hullAxes(pose);
-    const middle = this.wreckPoint(t, pose, [0, vents.ring.up + 0.5, 0]);
-    this.flash(middle, 1600, 0.6, 0xffa048, 45, 0.5);
-    this.glow.spawn({
-      sprite: "glow",
-      position: middle.clone(),
-      velocity: new THREE.Vector3(),
-      life: 0.3,
-      size: [5, 9],
-      from: [1.2, 0.7, 0.35, 0.65],
-      to: [0.5, 0.2, 0.06, 0],
-    });
-    vents.turret.forEach((v, i) =>
-      this.ventJet(this.wreckPoint(t, pose, v, true), up, i ? 1 : 1.3, 0.5),
-    );
-    for (const v of vents.hull)
-      this.ventJet(this.wreckPoint(t, pose, v), up, 0.75, 0.3);
-    // Black smoke coughed out of the engine louvres.
-    const engine = this.wreckPoint(t, pose, vents.engine);
-    for (let i = 0; i < this.n(6); i++) {
-      const dark = random(0.05, 0.11);
-      this.smoke.spawn({
-        position: engine
-          .clone()
-          .add(new THREE.Vector3(random(-0.5, 0.5), 0.2, random(-0.5, 0.5))),
-        velocity: up
-          .clone()
-          .multiplyScalar(random(3, 6))
-          .add(new THREE.Vector3(random(-1, 1), 0, random(-1, 1))),
-        life: random(3.5, 5.5),
-        size: [1.2, random(4.5, 6.5)],
-        from: [dark, dark * 0.96, dark * 0.92, 0.85],
-        to: [0.4, 0.39, 0.37, 0],
-        drag: 1.4,
-        gravity: -1,
-        spin: random(-0.5, 0.5),
-      });
-    }
-    // The blast escaping under the lifted turret, all round the ring.
-    const ring = vents.ring;
-    const spokes = this.n(18);
-    for (let k = 0; k < spokes; k++) {
-      const a = (k / spokes) * Math.PI * 2 + random(-0.1, 0.1);
-      const rim = this.wreckPoint(t, pose, [
-        Math.cos(a) * ring.radius,
-        ring.up + 0.04,
-        Math.sin(a) * ring.radius,
-      ]);
-      const out = rim
-        .clone()
-        .sub(this.wreckPoint(t, pose, [0, ring.up + 0.04, 0]))
-        .normalize();
-      const dark = random(0.06, 0.13);
-      this.smoke.spawn({
-        position: rim.clone(),
-        velocity: out
-          .clone()
-          .multiplyScalar(random(3.5, 6.5))
-          .addScaledVector(up, random(0.4, 1.4)),
-        life: random(1.6, 3),
-        size: [0.5, random(2.2, 3.2)],
-        from: [dark, dark * 0.96, dark * 0.92, 0.85],
-        to: [0.42, 0.41, 0.39, 0],
-        drag: 2.6,
-        gravity: -1.2,
-        spin: random(-0.6, 0.6),
-      });
-      if (k % 3 === 0)
-        this.glow.spawn({
-          sprite: "fire",
-          position: rim.clone(),
-          velocity: out
-            .clone()
-            .multiplyScalar(random(2.5, 4.5))
-            .addScaledVector(up, 0.8),
-          life: random(0.22, 0.38),
-          size: [0.45, 1.2],
-          from: [2, 1.6, 1.1, 1],
-          to: [1.1, 0.55, 0.3, 0],
-          drag: 3,
-          gravity: -1,
-        });
-    }
-    // Sparks and burning scraps out of the turret's hatches...
-    const hatch = this.wreckPoint(t, pose, vents.turret[0], true);
-    for (let i = 0; i < this.n(14); i++)
-      this.embers.push({
-        p: hatch.clone(),
-        v: up
-          .clone()
-          .multiplyScalar(random(0.7, 1.3))
-          .add(new THREE.Vector3(random(-0.7, 0.7), 0, random(-0.7, 0.7)))
-          .normalize()
-          .multiplyScalar(random(9, 18)),
-        age: 0,
-        life: random(0.8, 1.6),
-        hot: Math.random() < 0.5,
-      });
-    // ...and bits of kit and hatch fittings, dark against the flame.
-    for (let i = 0; i < this.n(8); i++) {
-      const tone = random(0.09, 0.15);
-      this.smoke.spawn({
-        sprite: "dirt",
-        position: hatch.clone(),
-        velocity: up
-          .clone()
-          .multiplyScalar(random(5, 10))
-          .add(new THREE.Vector3(random(-3, 3), 0, random(-3, 3))),
-        life: random(1.2, 2),
-        size: [random(0.1, 0.25), random(0.1, 0.25)],
-        from: [tone, tone, tone * 0.96, 1],
-        to: [tone, tone, tone * 0.96, 1],
-        drag: 0.2,
-        gravity: 9.8,
-        spin: random(-8, 8),
-        stretch: 0.012,
-      });
-    }
-    // Fuel thrown out of the burst tanks burns on the ground behind the
-    // engine for a while, and the ground under the wreck is scorched.
-    const { ahead } = this.hullAxes(pose);
-    for (const side of [-1, 1]) {
-      const spill = this.wreckPoint(t, pose, [
-        side * random(0.9, 1.6),
-        0,
-        vents.engine[2] - random(0.9, 1.6),
-      ]);
-      this.fires.push({
-        p: spill.setY(this.ground(spill.x, spill.z) + 0.15),
-        size: random(0.7, 1.1),
-        flames: this.time + random(25, 45),
-        until: this.time + random(60, 90),
-        flame: 0,
-        smoke: 0,
-      });
-    }
-    this.decal(
-      new THREE.Vector3(t.x, this.ground(t.x, t.z), t.z),
-      random(3.2, 3.8),
-      240,
-    );
-    // The hull slamming on its springs shakes the dust off the ground.
-    const side = new THREE.Vector3().crossVectors(ahead, up).normalize();
-    for (let i = 0; i < this.n(14); i++) {
-      const a = random(0, Math.PI * 2);
-      const out = side
-        .clone()
-        .multiplyScalar(Math.cos(a))
-        .addScaledVector(ahead, Math.sin(a))
-        .setY(0)
-        .normalize();
-      const x = t.x + out.x * random(1.8, 3),
-        z = t.z + out.z * random(1.8, 3);
-      this.smoke.spawn({
-        sprite: "dirt",
-        position: new THREE.Vector3(x, this.ground(x, z) + 0.25, z),
-        velocity: out.multiplyScalar(random(1.2, 2.6)).setY(random(0.2, 0.6)),
-        life: random(1.6, 2.6),
-        size: [1, random(2.6, 3.6)],
-        from: [0.5, 0.45, 0.37, 0.4],
-        to: [0.56, 0.52, 0.45, 0],
-        drag: 1.6,
-        gravity: -0.1,
-        spin: random(-0.4, 0.4),
-      });
-    }
-  }
-
-  /**
-   * A round cooking off in the racks: a jet of flame roars out of the
-   * turret's hatches for a second or so, sparks shower up and a gout of
-   * smoke follows; the bigger ones flash over the field and blow out of
-   * the driver's hatches too.
-   */
-  private cookOff(t: EnemyTarget, size: number) {
-    const pose = this.poseOf(t);
-    const vents = VENTS[t.kind];
-    const { up } = this.hullAxes(pose);
-    const main = this.wreckPoint(t, pose, vents.turret[0], true);
-    this.flash(
-      main.clone().addScaledVector(up, 1),
-      700 * size,
-      0.25 + 0.3 * size,
-      0xff9840,
-      30 + 10 * size,
-      0.4,
-    );
-    vents.turret.forEach((v, i) =>
-      this.ventJet(
-        this.wreckPoint(t, pose, v, true),
-        up,
-        (i ? 0.7 : 1.1) * size,
-        0.5 + 0.8 * size,
-      ),
-    );
-    if (size > 1)
-      for (const v of vents.hull)
-        this.ventJet(this.wreckPoint(t, pose, v), up, 0.6, 0.5);
-  }
-
-  /**
-   * Knocked-out tanks burning out (tank-wreck.ts fireLevel): flames at the
-   * hatches and across the engine deck and a column of black smoke while it
-   * burns full, rounds cooking off on their schedule, then a long smoulder
-   * of thinning grey smoke.
-   */
-  private tendWrecks(state: TankState, dt: number) {
-    const targets = state.weapon.targets;
-    for (const id of this.wrecks.keys())
-      if (!targets.some((t) => t.id === id && t.hp <= 0))
-        this.wrecks.delete(id);
-    for (const t of targets) {
-      const age = this.wreckAge(t.id, t.hp);
-      if (age === undefined) continue;
-      let wreck = this.wrecks.get(t.id);
-      if (!wreck)
-        this.wrecks.set(
-          t.id,
-          (wreck = {
-            spec: wreckOf(t.id),
-            seen: Number.isFinite(age) ? 0 : age,
-            flame: 0,
-            smoke: 0,
-          }),
-        );
-      for (const c of cookOffsBetween(wreck.spec, wreck.seen, age))
-        this.cookOff(t, c.size);
-      wreck.seen = age;
-      const level = fireLevel(age);
-      const pose = this.poseOf(t);
-      const vents = VENTS[t.kind];
-      const { up } = this.hullAxes(pose);
-      // Somewhere the fire is: mostly the turret's hatches and the engine.
-      const somewhere = () => {
-        const pick = Math.random();
-        if (pick < 0.45) {
-          const v = vents.turret[Math.floor(random(0, vents.turret.length))];
-          return this.wreckPoint(t, pose, v, true);
-        }
-        if (pick < 0.85) {
-          const [r, u, f] = vents.engine;
-          return this.wreckPoint(t, pose, [
-            r + random(-0.5, 0.5),
-            u,
-            f + random(-0.4, 0.4),
-          ]);
-        }
-        return this.wreckPoint(
-          t,
-          pose,
-          vents.hull[Math.floor(random(0, vents.hull.length))],
-        );
-      };
-      if (level > 0.2) {
-        wreck.flame += dt * 22 * level * this.density;
-        while (wreck.flame > 1) {
-          wreck.flame -= 1;
-          const grow = 0.5 + 0.7 * level;
-          this.glow.spawn({
-            sprite: "fire",
-            position: somewhere().add(
-              new THREE.Vector3(random(-0.15, 0.15), 0, random(-0.15, 0.15)),
-            ),
-            velocity: up
-              .clone()
-              .multiplyScalar(random(1.4, 2.8))
-              .add(new THREE.Vector3(random(-0.3, 0.3), 0, random(-0.3, 0.3))),
-            life: random(0.35, 0.6),
-            size: [0.8 * grow, random(1.6, 2.2) * grow],
-            from: [1.6, 1.35, 1.1, 0.95],
-            to: [1, 0.7, 0.55, 0.4],
-            gravity: -1.2,
-          });
-        }
-      } else wreck.flame = 0;
-      wreck.smoke += dt * (1.2 + 5 * level) * this.density;
-      while (wreck.smoke > 1) {
-        wreck.smoke -= 1;
-        // Black and oily while it burns, thinning to grey as it dies.
-        const tone =
-          level > 0.4 ? random(0.05, 0.12) : random(0.18, 0.3) - level * 0.1;
-        const grow = 0.6 + 0.5 * level;
-        this.smoke.spawn({
-          position: somewhere().addScaledVector(up, 0.5),
-          velocity: up
-            .clone()
-            .multiplyScalar(random(1.5, 2.8))
-            .add(new THREE.Vector3(random(-0.3, 0.3), 0, random(-0.3, 0.3))),
-          life: random(4.5, 7),
-          size: [1.1 * grow, random(6, 9) * grow],
-          from: [tone, tone * 0.97, tone * 0.94, 0.4 + 0.4 * level],
-          to: [0.42, 0.41, 0.4, 0],
-          drag: 0.5,
-          gravity: -0.45,
-          spin: random(-0.4, 0.4),
-        });
-      }
-    }
-  }
-
   private wake(
     id: number,
     x: number,
@@ -2853,14 +1765,14 @@ export class BattleEffects {
     this.glow.clear();
     this.smoke.clear();
     this.embers = [];
-    this.clods = [];
+    this.clods.length = 0;
     this.fires = [];
     this.hullFires = [];
     this.damage.clear();
     for (const d of this.decals) d.mesh.visible = false;
     this.decals = [];
     this.deathAt.clear();
-    this.wrecks.clear();
+    this.wreckFX.clear();
     this.wakes.clear();
     this.turretOffset.clear();
     this.primed = false;
@@ -2877,6 +1789,8 @@ export class BattleEffects {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.scene.remove(
       this.glow.mesh,
       this.smoke.mesh,

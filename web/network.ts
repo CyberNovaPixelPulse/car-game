@@ -2,6 +2,7 @@ import { RECONNECT_GRACE_MS, TRANSPORT } from "./tank-settings";
 import { isCrewRole, type CrewRole } from "./crew";
 import { canStartBattle, updateLobbyCrew } from "./room-rules";
 import Peer, { type DataConnection, type PeerOptions } from "peerjs";
+import { StateQueue } from "./state-queue";
 import { validViewAspect } from "./tank-battle-view";
 
 export interface Member {
@@ -99,6 +100,12 @@ function validRoom(value: unknown): value is Room {
 }
 export class Session {
   readonly game = "tank";
+  private readonly stateQueue?: StateQueue;
+
+  constructor(options?: { coalesceStates?: boolean }) {
+    if (options?.coalesceStates) this.stateQueue = new StateQueue();
+  }
+
   private get storageKey() {
     return "tank-crew-seat-v1";
   }
@@ -469,6 +476,7 @@ export class Session {
           [...this.members.values()].every((crew) => crew.connected)
         )
           this.room.reconnectDeadline = undefined;
+        if (old) this.stateQueue?.drop(old);
         old?.close();
         clearTimeout(timer);
         this.publishRoom();
@@ -525,6 +533,7 @@ export class Session {
       if (generation !== this.generation || assigned < 0) return;
       const member = this.members.get(assigned);
       if (!member || member.link !== link) return;
+      this.stateQueue?.drop(link);
       if (this.room?.phase === "lobby") this.members.delete(assigned);
       else {
         member.connected = false;
@@ -590,6 +599,7 @@ export class Session {
     this.room.phase = "lobby";
     this.room.reconnectDeadline = undefined;
     this.room.notice = `等待重連已超過 ${RECONNECT_GRACE_MS / 1000} 秒，本局已結束。請三位乘員重新選擇職位並準備。`;
+    this.stateQueue?.clear();
     this.latestState = "";
     for (const [slot, member] of this.members) {
       if (!member.connected) this.members.delete(slot);
@@ -636,6 +646,7 @@ export class Session {
     this.room.notice = undefined;
     this.sequence = 0;
     this.stateSequence = 0;
+    this.stateQueue?.clear();
     this.latestState = "";
     for (const member of this.members.values()) member.sequence = -1;
     this.publishRoom();
@@ -669,19 +680,29 @@ export class Session {
       });
   }
   state(payload: string) {
+    this.sendState(payload, false);
+  }
+  private sendState(payload: string, final: boolean) {
     if (this.isHost && this.room && this.playing) {
       this.latestState = payload;
-      this.broadcast({
-        type: "state",
+      const snapshot = {
+        type: "state" as const,
         epoch: this.room.epoch,
         sequence: this.stateSequence++,
         payload,
-      });
+      };
+      if (!this.stateQueue || snapshot.sequence === 0 || final) {
+        this.stateQueue?.clear();
+        this.broadcast(snapshot);
+        return;
+      }
+      for (const { link } of this.members.values())
+        if (link?.open) this.stateQueue.offer(link, snapshot);
     }
   }
   finish(payload: string) {
     if (this.isHost && this.room && this.playing) {
-      this.state(payload);
+      this.sendState(payload, true);
       this.room.phase = "results";
       this.publishRoom();
     }
@@ -696,6 +717,7 @@ export class Session {
     this.room.phase = "lobby";
     this.room.reconnectDeadline = undefined;
     this.room.notice = undefined;
+    this.stateQueue?.clear();
     this.latestState = "";
     for (const [slot, member] of this.members) {
       if (!member.connected) {
@@ -708,6 +730,7 @@ export class Session {
     this.publishRoom();
   }
   leave(clearCredentials = true) {
+    this.stateQueue?.clear();
     if (this.isHost && this.room) this.broadcast({ type: "ended" });
     this.generation++;
     clearInterval(this.heartbeat);

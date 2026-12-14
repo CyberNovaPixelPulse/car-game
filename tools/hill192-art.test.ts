@@ -334,3 +334,256 @@ test("each quality tier draws the cover to its own distances, low cutting the ba
         assert.equal(bands[i].near, bands[i - 1].far);
     }
 });
+
+// Geometry-only comparison using the shipped GLBs, generated tiles and
+// authored distance bands. No canvas or browser is created by this test.
+test("Hill 192 keeps close art and shadows, reducing far triangles at spawn", async (t) => {
+  const THREE = await import("three");
+  const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+  const { buildHill192 } = await import("../web/hill192-environment");
+  const { simplifyHill } = await import("../web/hill192-simplify");
+  const { HILL_192_LEVEL } = await import("../web/hill192-level");
+  const { TankCore } = await import("../web/tank-core");
+  const { battleProjection, battleView } =
+    await import("../web/tank-battle-view");
+  const { DRIVER_VIEW } = await import("../web/tank-driver-view");
+
+  // Decode the original vertex/index streams but skip images and unrelated
+  // vehicle art. Keep material properties used for the LOD exclusions.
+  t.mock.method(
+    THREE.TextureLoader.prototype,
+    "loadAsync",
+    async () => new THREE.Texture(),
+  );
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(read("pasture-blend/world.json").toString()),
+  );
+  t.mock.method(
+    GLTFLoader.prototype,
+    "loadAsync",
+    async function (this: InstanceType<typeof GLTFLoader>, path: string) {
+      if (path.startsWith("/art/vehicles/")) {
+        const scene = new THREE.Group();
+        scene.name = "tank";
+        scene.userData = { track_path: [0, 0, 1, 1], track_x: 1, links: 0 };
+        scene.add(
+          new THREE.Mesh(
+            new THREE.BoxGeometry(),
+            new THREE.MeshStandardMaterial(),
+          ),
+        );
+        return { scene };
+      }
+      const bytes = read(path.replace("/art/hill192/", ""));
+      const length = bytes.readUInt32LE(12);
+      const data = JSON.parse(bytes.toString("utf8", 20, 20 + length));
+      for (const m of data.materials) {
+        const { doubleSided, alphaMode, alphaCutoff } = m;
+        for (const k of Object.keys(m)) delete m[k];
+        Object.assign(m, { doubleSided, alphaMode, alphaCutoff });
+      }
+      const json = JSON.stringify(data);
+      assert(Buffer.byteLength(json) <= length);
+      bytes.fill(32, 20, 20 + length).write(json, 20);
+      return this.parseAsync(Uint8Array.from(bytes).buffer, "");
+    },
+  );
+
+  let done: Promise<void> | undefined;
+  let stopped = 0;
+  class InlineWorker {
+    onmessage!: (event: {
+      data: Awaited<ReturnType<typeof simplifyHill>>;
+    }) => void;
+    postMessage(input: Parameters<typeof simplifyHill>[0]) {
+      done = simplifyHill(input).then((data) => this.onmessage({ data }));
+    }
+    terminate() {
+      stopped++;
+    }
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+  Object.defineProperty(globalThis, "Worker", {
+    value: InlineWorker,
+    configurable: true,
+  });
+  const controller = new AbortController();
+  t.after(() => {
+    controller.abort();
+    if (descriptor) Object.defineProperty(globalThis, "Worker", descriptor);
+    else Reflect.deleteProperty(globalThis, "Worker");
+  });
+
+  const idleDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "requestIdleCallback",
+  );
+  const cancelDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "cancelIdleCallback",
+  );
+  const tasks = new Map<number, IdleRequestCallback>();
+  let serial = 0;
+  Object.defineProperty(globalThis, "requestIdleCallback", {
+    configurable: true,
+    value: (fn: IdleRequestCallback) => {
+      tasks.set(++serial, fn);
+      return serial;
+    },
+  });
+  Object.defineProperty(globalThis, "cancelIdleCallback", {
+    configurable: true,
+    value: (id: number) => tasks.delete(id),
+  });
+  t.after(() => {
+    for (const [key, descriptor] of [
+      ["requestIdleCallback", idleDescriptor],
+      ["cancelIdleCallback", cancelDescriptor],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const { hillDetail } = await import("../web/hill192-lod");
+  const cancelled = hillDetail(new THREE.Group());
+  cancelled.prepare();
+  assert.equal(tasks.size, 1);
+  cancelled.dispose();
+  assert.equal(tasks.size, 0);
+  assert.equal(done, undefined);
+  const scene = new THREE.Scene();
+  const art = buildHill192(
+    scene,
+    controller.signal,
+    new THREE.LoadingManager(),
+  );
+  assert(await art.ready);
+  assert.equal(tasks.size, 1, "asset barrier need not wait for the worker");
+  for (const [id, fn] of tasks) {
+    tasks.delete(id);
+    fn({ timeRemaining: () => 1, didTimeout: false });
+  }
+  assert(done);
+  await done;
+  assert.equal(stopped, 1);
+  const group = scene.getObjectByName("Hill192PastureBlend")!;
+  const core = new TankCore(() => "driver");
+  core.start({
+    participants: [0, 1, 2],
+    seed: 1000,
+    practice: true,
+    occupation: HILL_192_LEVEL,
+  });
+  const { tank, turret } = core.view();
+  art.update(tank.x, tank.z);
+  scene.updateMatrixWorld();
+  const originals = group.children.flatMap((mesh) =>
+    mesh instanceof THREE.Mesh && mesh.visible
+      ? [{ mesh, full: mesh.geometry }]
+      : [],
+  );
+  const triangles = (g: import("three").BufferGeometry) =>
+    (g.index?.count ?? g.getAttribute("position").count) / 3;
+  for (const role of ["driver", "gunner"] as const) {
+    const aspect = 16 / 9;
+    const camera = new THREE.PerspectiveCamera(
+      THREE.MathUtils.radToDeg(battleProjection(role, aspect).verticalFov),
+      aspect,
+      0.1,
+      740,
+    );
+    const eye = battleView(tank, turret, role);
+    camera.position.set(eye.x, eye.y, eye.z);
+    camera.rotation.set(eye.pitch, -eye.yaw, eye.roll, "YXZ");
+    if (role === "driver") camera.rotateX(-DRIVER_VIEW.cameraPitch);
+    camera.updateMatrixWorld();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse,
+      ),
+    );
+    art.cull(camera);
+    let before = 0,
+      after = 0;
+    for (const { mesh, full } of originals) {
+      const source = mesh instanceof THREE.InstancedMesh ? mesh : full;
+      if (!source.boundingSphere) source.computeBoundingSphere();
+      const sphere = source.boundingSphere!;
+      if (!frustum.intersectsSphere(sphere)) continue;
+      if (!mesh.visible)
+        assert(
+          source.boundingBox &&
+            !frustum.intersectsBox(source.boundingBox) &&
+            !mesh.castShadow,
+        );
+      if (mesh.geometry !== full) {
+        assert(!mesh.castShadow);
+        assert(source.boundingBox!.distanceToPoint(camera.position) >= 76);
+        assert.equal(
+          mesh.geometry.attributes.position,
+          full.attributes.position,
+        );
+      }
+      // Same fixed list for both passes, measured by the original batch centre.
+      if (Math.hypot(sphere.center.x - tank.x, sphere.center.z - tank.z) < 96)
+        continue;
+      const count = mesh instanceof THREE.InstancedMesh ? mesh.count : 1;
+      before += triangles(full) * count;
+      if (mesh.visible) after += triangles(mesh.geometry) * count;
+    }
+    t.diagnostic(role + " far landscape triangles " + before + " -> " + after);
+    assert(before > 0 && after > 0 && after <= before * 0.58);
+  }
+  const tile = originals.find(
+    ({ mesh, full }) =>
+      mesh.name === "HillTerrain" && mesh.visible && mesh.geometry !== full,
+  );
+  assert(tile);
+  const { mesh, full } = tile;
+  const far = mesh.geometry;
+  // Border vertices remain available at every sample even when neighbours
+  // select different levels. The near grid shares the full original buffers.
+  const indices = new Set(far.index!.array);
+  const side = Math.sqrt(full.attributes.position.count);
+  for (let i = 0; i < side; i++) {
+    assert(indices.has(i) && indices.has((side - 1) * side + i));
+    assert(indices.has(i * side) && indices.has(i * side + side - 1));
+  }
+  const camera = new THREE.PerspectiveCamera(65, 16 / 9, 0.1, 740);
+  const box = full.boundingBox!;
+  function move(distance: number) {
+    box.getCenter(camera.position);
+    camera.position.z = box.max.z + distance;
+    art.cull(camera);
+    assert(mesh.visible);
+    return mesh.geometry;
+  }
+  assert.equal(move(80), far);
+  assert.equal(move(75), full);
+  assert.equal(move(80), full);
+  assert.equal(move(85), far);
+  const distanceCheck = t.mock.method(box, "distanceToPoint");
+  for (let frame = 0; frame < 120; frame++) {
+    camera.rotation.y += 0.001;
+    art.cull(camera);
+  }
+  assert.equal(
+    distanceCheck.mock.callCount(),
+    0,
+    "rotation alone must not rescan LOD distances",
+  );
+  distanceCheck.mock.restore();
+  art.update(tank.x + 6, tank.z); // refresh authored bands and shadow flags
+  mesh.castShadow = true;
+  assert.equal(move(85), full);
+  mesh.castShadow = false;
+  let released = 0;
+  far.addEventListener("dispose", () => released++);
+  controller.abort();
+  assert.equal(released, 1);
+  for (const { mesh, full } of originals) assert.equal(mesh.geometry, full);
+  assert(!group.parent);
+});

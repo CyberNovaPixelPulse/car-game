@@ -8,7 +8,7 @@ import {
   BOCAGE_ROADS,
   bocageHeight,
 } from "./bocage-level";
-import { roadDistance } from "./hill192-level";
+import { roadDistance } from "./road-distance";
 import { disposeArt } from "./tank-art-materials";
 
 /** Afternoon sun as east, up, south; light from the south-west. */
@@ -436,11 +436,74 @@ function instanced(
 ) {
   const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
   matrices.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
-  mesh.instanceMatrix.needsUpdate = true;
   mesh.computeBoundingSphere();
   mesh.castShadow = shadow;
   mesh.receiveShadow = true;
   return mesh;
+}
+
+/** Distant trees cast no shadows. Compact their visible transforms in place
+ * before WebGL uploads the buffers, keeping two draw calls for the whole ring. */
+function woodsCuller(
+  trunks: THREE.InstancedMesh,
+  crowns: THREE.InstancedMesh,
+  tiles: THREE.Mesh[],
+) {
+  const meshes = [trunks, crowns];
+  for (const tile of tiles) tile.geometry.computeBoundingBox();
+  const boxes = Array.from({ length: trunks.count }, () => new THREE.Box3());
+  const matrix = new THREE.Matrix4();
+  const sources = meshes.map((mesh) => {
+    mesh.geometry.computeBoundingBox();
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      boxes[i].union(mesh.geometry.boundingBox!.clone().applyMatrix4(matrix));
+    }
+    return mesh.instanceMatrix.array.slice();
+  });
+  // Allow for Float32 rounding between the CPU transform and the shader.
+  for (const box of boxes) box.expandByScalar(0.01);
+  const frustum = new THREE.Frustum();
+  const slots = Uint32Array.from(boxes, (_, i) => i);
+  const lastProjection = new THREE.Matrix4();
+  return (camera: THREE.PerspectiveCamera) => {
+    camera.updateWorldMatrix(true, false);
+    trunks.updateWorldMatrix(true, false);
+    // Bounds are in the common local frame of the two meshes.
+    matrix
+      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      .multiply(trunks.matrixWorld);
+    if (matrix.equals(lastProjection)) return;
+    lastProjection.copy(matrix);
+    frustum.setFromProjectionMatrix(
+      matrix,
+      camera.coordinateSystem,
+      camera.reversedDepth,
+    );
+    // Ground tiles receive but never cast shadows. Their flat boxes fit much
+    // more tightly than Three's default spheres at the edge of the frame.
+    for (const tile of tiles)
+      tile.visible = frustum.intersectsBox(tile.geometry.boundingBox!);
+    let count = 0,
+      changed = false;
+    for (let i = 0; i < boxes.length; i++) {
+      if (!frustum.intersectsBox(boxes[i])) continue;
+      if (slots[count] !== i) {
+        slots[count] = i;
+        for (let part = 0; part < meshes.length; part++) {
+          matrix.fromArray(sources[part], i * 16);
+          meshes[part].setMatrixAt(count, matrix);
+        }
+        changed = true;
+      }
+      count++;
+    }
+    for (const mesh of meshes) {
+      mesh.count = count;
+      if (changed) mesh.instanceMatrix.needsUpdate = true;
+    }
+  };
 }
 
 function addObjective(group: THREE.Group) {
@@ -468,17 +531,24 @@ export function buildBocage(
   group.name = "BocageVillage";
   const textures: THREE.Texture[] = [];
   const materials: THREE.Material[] = [];
+  let cull: ReturnType<typeof woodsCuller> | undefined;
+  let released = false;
   const release = () => {
+    if (released) return;
+    released = true;
+    signal.removeEventListener("abort", release);
+    cull = undefined;
     group.removeFromParent();
     disposeArt(group, { materials, textures });
     textures.length = materials.length = 0;
   };
-  signal.addEventListener("abort", release, { once: true });
+  if (signal.aborted) release();
+  else signal.addEventListener("abort", release, { once: true });
 
   const loader = new THREE.TextureLoader();
   const texture = async (path: string) => {
     const image = await loader.loadAsync(path);
-    if (signal.aborted) image.dispose();
+    if (released) image.dispose();
     else textures.push(image);
     image.colorSpace = THREE.SRGBColorSpace;
     image.wrapS = image.wrapT = THREE.RepeatWrapping;
@@ -486,16 +556,19 @@ export function buildBocage(
     return image;
   };
   const key = "bocage-village";
-  manager.itemStart(key);
-  const ready = Promise.all([
-    texture("/art/terrain/leafy_grass_diff_1k.jpg"),
-    texture("/art/terrain/farm_soil_diff_1k.jpg"),
-    texture("/art/terrain/muddy_tracks_diff_1k.jpg"),
-    texture("/art/terrain/old_stone_wall_02_diff_1k.jpg"),
-    texture("/art/terrain/brown_mud_leaves_01_diff_1k.jpg"),
-  ])
-    .then(([grass, soil, mud, stoneMap, leaves]) => {
-      if (signal.aborted) return false;
+  const requests = () =>
+    [
+      texture("/art/terrain/leafy_grass_diff_1k.jpg"),
+      texture("/art/terrain/farm_soil_diff_1k.jpg"),
+      texture("/art/terrain/muddy_tracks_diff_1k.jpg"),
+      texture("/art/terrain/old_stone_wall_02_diff_1k.jpg"),
+      texture("/art/terrain/brown_mud_leaves_01_diff_1k.jpg"),
+    ] as const;
+  if (!released) manager.itemStart(key);
+  const downloads = released ? undefined : Promise.all(requests());
+  const ready = downloads
+    ?.then(([grass, soil, mud, stoneMap, leaves]) => {
+      if (released) return false;
       const ground = groundMaterial(grass, soil, mud);
       const m: Materials = {
         stone: new THREE.MeshStandardMaterial({
@@ -542,6 +615,7 @@ export function buildBocage(
       };
       materials.push(ground, ...Object.values(m));
 
+      const tiles: THREE.Mesh[] = [];
       const samples = (2 * VISIBLE) / SPACING + 1;
       for (let row = 0; row < samples - 1; row += TERRAIN_TILE)
         for (let column = 0; column < samples - 1; column += TERRAIN_TILE) {
@@ -550,6 +624,7 @@ export function buildBocage(
             ground,
           );
           tile.receiveShadow = true;
+          tiles.push(tile);
           group.add(tile);
         }
 
@@ -568,49 +643,49 @@ export function buildBocage(
       const { bushes, trunks, crowns } = addHedges(group, m);
       const hedgeTrees = trunks.length;
       addCountryside(trunks, crowns);
-      group.add(
-        instanced(new THREE.IcosahedronGeometry(1, 1), m.foliage, bushes, true),
+      const woodTrunks = instanced(
+        new THREE.CylinderGeometry(0.22, 0.32, 1, 5),
+        m.bark,
+        trunks.slice(hedgeTrees),
+        false,
       );
-      // Hedge oaks cast shadows; distant woods do not, to spare the shadow map.
+      const woodCrowns = instanced(
+        new THREE.IcosahedronGeometry(1, 0),
+        m.foliage,
+        crowns.slice(hedgeTrees),
+        false,
+      );
+      cull = woodsCuller(woodTrunks, woodCrowns, tiles);
+      const foliage = new THREE.IcosahedronGeometry(1, 1);
       group.add(
+        instanced(foliage, m.foliage, bushes, true),
         instanced(
           new THREE.CylinderGeometry(0.22, 0.32, 1, 6),
           m.bark,
           trunks.slice(0, hedgeTrees),
           true,
         ),
-        instanced(
-          new THREE.IcosahedronGeometry(1, 1),
-          m.foliage,
-          crowns.slice(0, hedgeTrees),
-          true,
-        ),
-        instanced(
-          new THREE.CylinderGeometry(0.22, 0.32, 1, 5),
-          m.bark,
-          trunks.slice(hedgeTrees),
-          false,
-        ),
-        instanced(
-          new THREE.IcosahedronGeometry(1, 0),
-          m.foliage,
-          crowns.slice(hedgeTrees),
-          false,
-        ),
+        instanced(foliage, m.foliage, crowns.slice(0, hedgeTrees), true),
+        woodTrunks,
+        woodCrowns,
       );
       addObjective(group);
       scene.add(group);
       return true;
     })
     .catch((error: unknown) => {
+      release();
       if (!signal.aborted) console.warn("樹籬村莊場景載入失敗。", error);
       return false;
     })
     .finally(() => manager.itemEnd(key));
 
   return {
-    ready,
+    ready: ready ?? Promise.resolve(false),
     sun: BOCAGE_LIGHT.sun,
     update(_x: number, _z: number) {},
+    cull(camera: THREE.PerspectiveCamera) {
+      cull?.(camera);
+    },
   };
 }

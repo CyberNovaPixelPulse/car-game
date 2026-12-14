@@ -38,9 +38,15 @@ if (mode === "status") {
       }).trim(),
     ),
     pid: process.pid,
+    // No automated run can certify real devices or visual equivalence.
+    manualChecks: {
+      iabVisualReview: "pending",
+      threeDeviceWebRTC: "pending",
+      plan: "docs/performance-plan.md",
+    },
     scope:
       mode === "fast"
-        ? "typecheck + policy, game, crew pose and audio tests + relay health + browser test collection"
+        ? "typecheck + offline game, sync, lifecycle and asset checks + relay health + browser test collection only"
         : "requested bounded E2E; resource guard may reject before browser launch",
     status: "running",
     startedAt: new Date().toISOString(),
@@ -91,6 +97,19 @@ if (mode === "status") {
               "--test",
               "tools/validation-policy.test.ts",
               "tools/hill192-art.test.ts",
+              "tools/performance.test.ts",
+              "tools/runtime-sync.test.ts",
+              "tools/remote-motion.test.ts",
+              "tools/state-queue.test.ts",
+              "tools/crew-evidence.test.ts",
+              "tools/hill-spikes.test.ts",
+              "tools/highland-pairs.test.mjs",
+              "tools/fixed-views.test.mjs",
+              "tools/scene-audit.test.mjs",
+              "tools/session-recovery.test.ts",
+              "tools/role-lifecycle.test.ts",
+              "tools/battle-effects.test.ts",
+              "tools/post-resources.test.ts",
               "tools/tank-mechanical-audio.test.ts",
               "tools/tank-core.test.ts",
               "tools/tank-hull-pose.test.ts",
@@ -113,6 +132,7 @@ if (mode === "status") {
             ],
           ],
           ["npm", ["run", "check"]],
+          ["node", ["--import", "tsx", "tools/performance-baseline.mjs"]],
           ["npx", ["--no-install", "playwright", "test", "--list"]],
         ];
   for (const [command, args] of commands) {
