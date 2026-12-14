@@ -1,3 +1,4 @@
+import { structureName } from "./tank-rubble";
 import * as THREE from "three";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -142,7 +143,46 @@ async function loadMap(
   return { map, foliage, splat, ground };
 }
 
-function placeMap(staged: THREE.Group, art: MapArt, replaced: THREE.Material[]) {
+// The baked map combines the store and three unrelated walls in one
+// indexed mesh. Split the indices once without copying the vertex buffers.
+export function separateStore(map: THREE.Group) {
+  const covers = map.getObjectByName("covers");
+  if (!(covers instanceof THREE.Mesh)) return;
+  const store = BATTLEFIELD.cover[2];
+  const geo: THREE.BufferGeometry = covers.geometry;
+  const positions = geo.getAttribute("position");
+  const index = geo.index;
+  const walls: number[] = [],
+    building: number[] = [];
+  for (let i = 0; i < (index?.count ?? positions.count); i += 3) {
+    const v = index ? index.getX(i) : i;
+    const inStore =
+      Math.abs(positions.getX(v) - store.x) < store.width / 2 + 1 &&
+      Math.abs(positions.getZ(v) - store.z) < store.depth / 2 + 1;
+    (inStore ? building : walls).push(
+      v,
+      index ? index.getX(i + 1) : i + 1,
+      index ? index.getX(i + 2) : i + 2,
+    );
+  }
+  if (!building.length || !walls.length)
+    throw Error("Missing farm store geometry");
+  const split = new THREE.BufferGeometry();
+  for (const [key, value] of Object.entries(geo.attributes))
+    split.setAttribute(key, value);
+  split.setIndex(building);
+  geo.setIndex(walls);
+  const mesh = new THREE.Mesh(split, covers.material);
+  mesh.name = structureName(store.structure.id);
+  covers.add(mesh);
+}
+
+function placeMap(
+  staged: THREE.Group,
+  art: MapArt,
+  replaced: THREE.Material[],
+) {
+  separateStore(art.map);
   art.map.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     if (object.name === "terrain") {

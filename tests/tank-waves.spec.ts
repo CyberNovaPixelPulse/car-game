@@ -460,7 +460,7 @@ recordedTest.describe(() => {
       await newGunner.keyboard.press("Space");
       await expect(newGunner.getByTestId("shot-count")).toHaveText("1");
       await expect(newGunner.getByTestId("target-status")).toContainText(
-        "四號 H 型 100/200",
+        "四號 H 型 110/200",
       );
       await newLoader.keyboard.up("c");
     },

@@ -1,3 +1,5 @@
+import { Rubble } from "./tank-rubble";
+import { activeField } from "./tank-structures";
 import * as THREE from "three";
 import { PostPipeline } from "./tank-post";
 import { STILL_HEAD } from "./tank-camera-motion";
@@ -47,6 +49,7 @@ export class TankScene {
   private sky?: THREE.DataTexture;
   private post!: PostPipeline;
   private software = false;
+  private rubble = new Rubble();
   private lastVisual = "";
   private lastShadow = "";
   private lastDraw = -Infinity;
@@ -200,10 +203,12 @@ export class TankScene {
       return;
     }
     const line = gunLine(state.tank, state.turret);
-    const field: TankBattlefield =
-      state.occupation?.levelId === "hill-192"
-        ? HILL_192_LEVEL.battlefield
-        : BATTLEFIELD;
+    const field: TankBattlefield = state.occupation
+      ? activeField(
+          occupationMap(state.occupation.levelId).level.battlefield,
+          state.weapon.structures,
+        )
+      : activeField(BATTLEFIELD, state.weapon.structures);
     const reach = 250;
     const from = [line.x, line.y, line.z];
     const to = [
@@ -349,6 +354,7 @@ export class TankScene {
       t.roll,
       state.turret.yaw,
       state.turret.pitch,
+      ...state.weapon.structures.map((m) => m.id + ":" + m.damage),
       ...state.weapon.targets.flatMap((e) => [
         e.id,
         e.x,
@@ -360,6 +366,7 @@ export class TankScene {
     ].join(":");
     const shotAge = cannonShotAge(state);
     const animated =
+      state.weapon.structures.some((m) => state.time - m.at <= 5) ||
       state.weapon.smoke.some((c) => state.time < c.until) ||
       state.weapon.impacts.length > 0 ||
       shotAge < CANNON_BLAST_SECONDS ||
@@ -454,6 +461,14 @@ export class TankScene {
       this.sun.target.position.set(t.x, height, t.z);
       this.wideField.art.update(t.x, t.z, state.occupation?.stage);
     }
+    this.rubble.update(
+      this.scene,
+      state.occupation
+        ? occupationMap(state.occupation.levelId).level.battlefield
+        : BATTLEFIELD,
+      state.weapon.structures,
+      state.time,
+    );
     this.mount.position.copy(this.camera.position);
     this.mount.quaternion.copy(this.camera.quaternion);
     this.camera.getWorldDirection(this.sightDirection);
@@ -590,6 +605,7 @@ export class TankScene {
     this.cannonBlast?.dispose();
     this.effects?.dispose();
     this.shells?.dispose();
+    this.m2?.dispose();
     this.mgFlash?.dispose();
     this.cockpit?.dispose();
     for (const flash of this.enemyFlashes.values()) flash.dispose();

@@ -1,3 +1,4 @@
+import { structureName } from "./tank-rubble";
 import * as THREE from "three";
 import {
   BOCAGE_COVER,
@@ -553,8 +554,13 @@ export function buildBocage(
         }
 
       const village = new THREE.Group();
-      for (const cover of BOCAGE_COVER)
-        if (cover.kind !== "hedge") addBuilding(village, cover, m);
+      for (const [id, cover] of BOCAGE_COVER.entries()) {
+        if (cover.kind === "hedge") continue;
+        const building = new THREE.Group();
+        building.name = structureName(id);
+        addBuilding(building, cover, m);
+        village.add(building);
+      }
       village.traverse((object) => {
         object.castShadow = object.receiveShadow = true;
       });

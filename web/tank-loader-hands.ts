@@ -6,7 +6,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 /**
  * The loader's own arms, seen from his eyes: he swings a round off the ready
  * rack, turns it nose-first behind the breech, shoves it in with both hands
- * and rams the last stretch home with his right fist. Purely presentation:
+ * and rams the last stretch home with his left fist. Purely presentation:
  * the pose is a function of the authoritative load progress.
  */
 export class LoaderHands {
@@ -52,6 +52,7 @@ export class LoaderHands {
     const lift = ease(clamp(p / 0.3, 0, 1));
     const align = ease(clamp((p - 0.3) / 0.15, 0, 1));
     const push = ease(clamp((p - 0.45) / 0.45, 0, 1));
+    const release = ease(clamp((p - 0.78) / 0.17, 0, 1));
     const ram = ease(clamp((p - 0.9) / 0.1, 0, 1));
     // Points in the turret (tools/blender/interior.py): up out of the rack by
     // the loader's wall, low across his front, then onto the gun axis just
@@ -93,58 +94,60 @@ export class LoaderHands {
 
     const axis = this.b.set(0, 0, -1).transformDirection(round.matrixWorld);
     const [left, right] = this.arms;
-    if (left.modelled) {
-      // Left hand under the case, fingers wrapped up round its far side;
+    if (right.modelled) {
+      // Supporting hand under the case, fingers wrapped up round its far side;
       // it lets go and drops away for the final ram.
-      const across = new THREE.Vector3(1, 0, 0).transformDirection(
+      const across = new THREE.Vector3(-1, 0, 0).transformDirection(
         round.matrixWorld,
       );
       const under = new THREE.Vector3(0, 1, 0).transformDirection(
         round.matrixWorld,
       );
-      left.hold(
-        round.localToWorld(new THREE.Vector3(0, 0, 0.13)),
+      right.hold(
+        round.localToWorld(new THREE.Vector3(0, 0, 0.06)),
         across,
         under,
         "cradle",
       );
-      if (ram > 0) {
-        const wrist = left.hand.position.clone();
-        left.reach(
-          wrist.lerp(new THREE.Vector3(0.3, 1.15, 0.35), ram),
+      if (release > 0) {
+        const wrist = right.hand.position.clone();
+        right.reach(
+          wrist
+            .lerp(new THREE.Vector3(0.3, 1.15, 0.35), release)
+            .addScaledVector(under, -0.08 * Math.sin(Math.PI * release)),
           across,
           under,
         );
       }
-      left.shape("cradle", "relaxed", ram);
+      right.shape("cradle", "relaxed", release);
     } else {
-      // Left hand cradles the case from below; it lets go for the final ram.
-      const leftGrip = round.localToWorld(
-        new THREE.Vector3(-0.02, -0.06, 0.04),
+      // Supporting hand cradles the case from below; it lets go for the final ram.
+      const rightGrip = round.localToWorld(
+        new THREE.Vector3(0.02, -0.06, 0.04),
       );
-      const leftRest = new THREE.Vector3(0.3, 1.15, 0.35);
-      left.reach(
-        leftGrip.lerp(leftRest, ram),
+      const rightRest = new THREE.Vector3(0.3, 1.15, 0.35);
+      right.reach(
+        rightGrip.lerp(rightRest, release),
         new THREE.Vector3().copy(axis).lerp(UP, 0.2).normalize(),
         UP,
       );
     }
-    // Right hand on the base, fingers hooked over its rim, then a fist
+    // Free hand on the base, fingers hooked over its rim, then a fist
     // driving it forward.
-    if (right.modelled) {
+    if (left.modelled) {
       // The crook of the fingers on the top of the rim, palm on the base.
       const up = new THREE.Vector3(0, 1, 0).transformDirection(
         round.matrixWorld,
       );
       const rim = round.localToWorld(new THREE.Vector3(0, 0.043, 0.338));
       if (ram > 0) rim.addScaledVector(axis, -0.02 * ram);
-      right.hold(rim, up, axis, "hook");
+      left.hold(rim, up, axis, "hook");
     } else {
       const base = round.localToWorld(new THREE.Vector3(0.0, 0.0, 0.345));
       if (ram > 0) base.addScaledVector(axis, -0.02 * ram);
-      right.reach(base, UP, axis);
+      left.reach(base, UP, axis);
     }
-    right.shape("hook", "fist", ram);
+    left.shape("hook", "fist", ram);
     return round;
   }
 

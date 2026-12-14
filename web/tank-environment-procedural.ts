@@ -1,3 +1,4 @@
+import { structureName } from "./tank-rubble";
 import * as THREE from "three";
 import { BATTLEFIELD } from "./tank-core";
 import {
@@ -125,6 +126,11 @@ export function buildProceduralNormandy(
     roughness: 0.95,
   });
   for (const c of BATTLEFIELD.cover) {
+    const parent = "structure" in c ? new THREE.Group() : scene;
+    if ("structure" in c) {
+      parent.name = structureName(c.structure.id);
+      scene.add(parent);
+    }
     // The solid masonry fills exactly the authoritative box. Faces get metre-scale UVs.
     const geo = box(c.width, c.height, c.depth);
     const positions = geo.getAttribute("position"),
@@ -139,12 +145,12 @@ export function buildProceduralNormandy(
         (ny > 0.5 ? positions.getZ(i) : positions.getY(i)) / 2,
       );
     }
-    part(scene, geo, stone, c.x, c.height / 2, c.z);
+    part(parent, geo, stone, c.x, c.height / 2, c.z);
     if (c.height > 4) {
       // A masonry agricultural store: relief is shallow; all solid walls keep
       // the authoritative rectangular volume. Pitched farms live outside the map.
       part(
-        scene,
+        parent,
         box(c.width - 0.12, 0.07, c.depth - 0.12),
         slate,
         c.x,
@@ -160,7 +166,7 @@ export function buildProceduralNormandy(
         doorShape.absarc(0, 2.35, 1.05, 0, Math.PI, false);
         doorShape.closePath();
         const timber = part(
-          scene,
+          parent,
           new THREE.ShapeGeometry(doorShape),
           door,
           c.x,
@@ -170,7 +176,7 @@ export function buildProceduralNormandy(
         if (face < 0) timber.rotation.y = Math.PI;
         for (const side of [-1, 1]) {
           part(
-            scene,
+            parent,
             armour(0.2, 2.48, 0.09),
             cap,
             c.x + side * 1.16,
@@ -179,7 +185,7 @@ export function buildProceduralNormandy(
           );
           for (let hinge = 0; hinge < 2; hinge++)
             part(
-              scene,
+              parent,
               box(0.67, 0.055, 0.05),
               slate,
               c.x + side * 0.51,
@@ -188,7 +194,7 @@ export function buildProceduralNormandy(
             );
         }
         const arch = part(
-          scene,
+          parent,
           new THREE.TorusGeometry(1.15, 0.115, 6, 20, Math.PI),
           cap,
           c.x,
@@ -197,7 +203,7 @@ export function buildProceduralNormandy(
         );
         for (let board = 0; board < 10; board++)
           part(
-            scene,
+            parent,
             box(0.025, 2.3, 0.025),
             cap,
             c.x - 0.94 + board * 0.208,
@@ -206,9 +212,9 @@ export function buildProceduralNormandy(
           );
         for (const x of [-2.85, 2.85])
           for (const y of [2.08, 4.75]) {
-            part(scene, armour(1.23, 1.55, 0.07), cap, c.x + x, y, faceZ);
+            part(parent, armour(1.23, 1.55, 0.07), cap, c.x + x, y, faceZ);
             part(
-              scene,
+              parent,
               box(1.0, 1.31, 0.085),
               slate,
               c.x + x,
@@ -217,7 +223,7 @@ export function buildProceduralNormandy(
             );
             for (const dx of [-0.3, 0.3])
               part(
-                scene,
+                parent,
                 box(0.045, 1.34, 0.1),
                 door,
                 c.x + x + dx,
@@ -225,7 +231,7 @@ export function buildProceduralNormandy(
                 faceZ + face * 0.045,
               );
             part(
-              scene,
+              parent,
               box(1.02, 0.05, 0.1),
               door,
               c.x + x,
@@ -233,7 +239,7 @@ export function buildProceduralNormandy(
               faceZ + face * 0.045,
             );
             part(
-              scene,
+              parent,
               box(1.4, 0.12, 0.11),
               cap,
               c.x + x,
@@ -244,7 +250,7 @@ export function buildProceduralNormandy(
             if (y > 4)
               for (const side of [-1, 1]) {
                 part(
-                  scene,
+                  parent,
                   armour(0.38, 1.28, 0.055),
                   door,
                   c.x + x + side * 0.83,
@@ -253,7 +259,7 @@ export function buildProceduralNormandy(
                 );
                 for (let slat = 0; slat < 7; slat++)
                   part(
-                    scene,
+                    parent,
                     box(0.35, 0.025, 0.025),
                     cap,
                     c.x + x + side * 0.83,
@@ -263,11 +269,11 @@ export function buildProceduralNormandy(
               }
           }
         for (const y of [0.22, 3.38, 6.74])
-          part(scene, armour(c.width - 0.04, 0.16, 0.09), cap, c.x, y, faceZ);
+          part(parent, armour(c.width - 0.04, 0.16, 0.09), cap, c.x, y, faceZ);
         for (const side of [-1, 1])
           for (let course = 0; course < 14; course++) {
             part(
-              scene,
+              parent,
               box(course % 2 ? 0.32 : 0.53, 0.23, 0.04),
               cap,
               c.x + side * (c.width / 2 - 0.3),
@@ -276,6 +282,7 @@ export function buildProceduralNormandy(
             );
           }
       }
+      batchFixedParts(parent);
     } else {
       const length = Math.max(c.width, c.depth),
         wide = c.width > c.depth;
@@ -283,7 +290,7 @@ export function buildProceduralNormandy(
       for (let i = 0; i < n; i++) {
         const q = ((i + 0.5) * length) / n - length / 2;
         part(
-          scene,
+          parent,
           box(
             wide ? length / n : c.width - 0.02,
             0.14,

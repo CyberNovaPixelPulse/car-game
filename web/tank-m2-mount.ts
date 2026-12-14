@@ -19,7 +19,7 @@ const MODEL_BACK = 0.1;
  * grips dip as the muzzle rises.
  */
 const PINTLE = new THREE.Vector3(0, -0.19, -0.56);
-// With the mount's rest (0.25, -0.28, -0.35) this puts the pintle 0.25 m
+// With the mount's rest (0, -0.28, -0.35) this puts the pintle 0 m
 // right, 0.47 m down and 0.91 m ahead of his eye: LOADER_ROOF.sight in
 // web/tank-world-pose.ts stands him there behind the pintle on the roof.
 /** Retracting slide travel, metres. */
@@ -36,7 +36,7 @@ const SLAM = 0.035;
 /** The rack is over and his hand back on the grip. */
 const RACK_END = 1.75;
 /** His left hand resting on the spade grip, out of sight below the view. */
-const GRIP = new THREE.Vector3(0.16, -0.38, -0.3);
+const GRIP = new THREE.Vector3(-0.09, -0.38, -0.3);
 const ease01 = (t: number) => {
   const u = Math.max(0, Math.min(1, t));
   return u * u * (3 - 2 * u);
@@ -93,7 +93,7 @@ export class M2Mount {
   readonly view = new ViewJolt();
   private pivot = new THREE.Group();
   private content = new THREE.Group();
-  private rest = new THREE.Vector3(0.25, -0.28, -0.35);
+  private rest = new THREE.Vector3(0, -0.28, -0.35);
   private handle?: THREE.Object3D;
   private handleRest = new THREE.Vector3();
   private knob?: THREE.Object3D;
@@ -119,6 +119,11 @@ export class M2Mount {
   private swing = new Spring(10, 0.3);
   private twist = new Spring(9, 0.3);
 
+  dispose() {
+    // Detach cached GLB parts before scene disposal closes shared bitmaps.
+    this.arm.dispose();
+  }
+
   constructor(
     private camera: THREE.Camera,
     manager: THREE.LoadingManager,
@@ -129,6 +134,7 @@ export class M2Mount {
       new ArmMaterials(),
       camera,
       new THREE.Vector3(-0.8, -1, 0.35).normalize(),
+      { manager },
     );
     this.arm.visible = false;
     this.group.position.copy(this.rest);
@@ -425,7 +431,8 @@ export class M2Mount {
       1,
     );
     this.arm.shape("hook", "grip", toGrip);
-    if (this.arm.modelled) this.arm.hold(hand, fingers, palm, "hook");
+    if (this.arm.modelled)
+      this.arm.hold(hand, fingers, palm, "hook", "grip", toGrip);
     else
       this.arm.reach(
         hand.add(new THREE.Vector3(-0.02, 0.004, 0.03)),

@@ -61,6 +61,14 @@ export function mountBattleNavigation(
   const player = navigation.querySelector(".navigation-player")!;
   const hull = player.querySelector(".navigation-hull")!;
   const gun = player.querySelector(".navigation-gun")!;
+  const blocks = navigation.querySelectorAll<SVGRectElement>(
+    ".navigation-cover rect",
+  );
+  const buildings = cover.flatMap((box, i) =>
+    "structure" in box && box.structure
+      ? [{ id: box.structure.id, block: blocks[i] }]
+      : [],
+  );
   const contacts = navigation.querySelector(".navigation-contacts")!;
   const objective = navigation.querySelector(".navigation-occupation");
   const objectiveTitle = objective?.querySelector("title");
@@ -68,8 +76,18 @@ export function mountBattleNavigation(
 
   /** SVG's positive rotation is clockwise; world -z is north (SVG's top). */
   return (
-    state: Pick<TankState, "tank" | "turret" | "intel" | "time" | "occupation">,
+    state: Pick<
+      TankState,
+      "tank" | "turret" | "intel" | "time" | "weapon" | "occupation"
+    >,
   ) => {
+    for (const { id, block } of buildings) {
+      const hidden = state.weapon.structures.some(
+        (m) => m.id === id && m.collapsed,
+      );
+      if (hidden !== (block.style.display === "none"))
+        block.style.display = hidden ? "none" : "";
+    }
     if (objective && state.occupation) {
       const { x, z, radius, name } = occupationObjective(state.occupation);
       const key = `${x} ${z} ${radius} ${name}`;
