@@ -1,4 +1,6 @@
-import pasture from "./levels/hill192-pasture-height.json" with { type: "json" };
+import { side, samples } from "./hill192-height";
+import { roadDistance } from "./road-distance";
+export { roadDistance };
 import dem from "./levels/hill192-dem.json" with { type: "json" };
 import type { OccupationLevel } from "./tank-occupation";
 import { terrainHeightAt, type TerrainHeightGrid } from "./tank-terrain";
@@ -89,24 +91,6 @@ export const HILL_192_FIELDS = [
   { x: 180, z: 45, width: 98, depth: 94, kind: "pasture" },
 ] as const;
 
-export function roadDistance(x: number, z: number, road: Road) {
-  let nearest = Infinity;
-  for (let i = 1; i < road.points.length; i++) {
-    const [ax, az] = road.points[i - 1];
-    const [bx, bz] = road.points[i];
-    const dx = bx - ax;
-    const dz = bz - az;
-    const fraction = Math.max(
-      0,
-      Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)),
-    );
-    const offX = x - ax - fraction * dx;
-    const offZ = z - az - fraction * dz;
-    nearest = Math.min(nearest, offX * offX + offZ * offZ);
-  }
-  return Math.sqrt(nearest);
-}
-
 const survey: TerrainHeightGrid = {
   minX: -HILL_192_LIMIT,
   minZ: -HILL_192_LIMIT,
@@ -138,20 +122,16 @@ export const HILL_192_SURVEY_TERRAIN: TerrainHeightGrid = {
 
 // Unreal Landscape vertices are exported as north-up little-endian G16.
 // UE uses (sample - 32768) * 16 / 128 centimetres for this Landscape.
-const nativeHeights = Uint8Array.from(atob(pasture.data), (value) =>
-  value.charCodeAt(0),
-);
-const nativeSamples = new DataView(nativeHeights.buffer);
+const nativeSamples = new DataView(samples.buffer);
 export const HILL_192_TERRAIN: TerrainHeightGrid = {
   minX: -HILL_192_LIMIT,
   minZ: -HILL_192_LIMIT,
-  spacing: (2 * HILL_192_LIMIT) / (pasture.side - 1),
-  elevations: Array.from({ length: pasture.side }, (_, row) =>
+  spacing: (2 * HILL_192_LIMIT) / (side - 1),
+  elevations: Array.from({ length: side }, (_, row) =>
     Array.from(
-      { length: pasture.side },
+      { length: side },
       (_, column) =>
-        (nativeSamples.getUint16(2 * (row * pasture.side + column), true) -
-          32768) /
+        (nativeSamples.getUint16(2 * (row * side + column), true) - 32768) /
         800,
     ),
   ),

@@ -6,16 +6,24 @@ import {
 } from "../web/tank-weapons";
 import { Rubble, structureName } from "../web/tank-rubble";
 import * as THREE from "three";
+import { buildBocage } from "../web/bocage-environment";
+import { battleProjection, battleView } from "../web/tank-battle-view";
+import { DRIVER_VIEW } from "../web/tank-driver-view";
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BOCAGE_LEVEL, BOCAGE_ROADS } from "../web/bocage-level";
 import type { CrewRole } from "../web/crew";
-import { roadDistance } from "../web/hill192-level";
-import { OCCUPATION_MAPS, occupationMap } from "../web/occupation-maps";
+import { roadDistance } from "../web/road-distance";
+import {
+  loadOccupationMap,
+  OCCUPATION_MAPS,
+  occupationMap,
+} from "../web/occupation-maps";
 import { DRIVE, TankCore } from "../web/tank-core";
 import { terrainHeightAt } from "../web/tank-terrain";
 
+await loadOccupationMap("bocage-village");
 const roles: CrewRole[] = ["driver", "gunner", "loader"];
 const level = BOCAGE_LEVEL;
 const { battlefield } = level;
@@ -29,7 +37,7 @@ const insideCover = (x: number, z: number, margin: number) =>
   );
 
 test("every occupation map is listed once with its own copy", () => {
-  const ids = OCCUPATION_MAPS.map((map) => map.level.id);
+  const ids = OCCUPATION_MAPS.map((map) => map.id);
   assert.deepEqual([...new Set(ids)], ids);
   assert.equal(occupationMap("bocage-village").level, level);
 });
@@ -245,4 +253,125 @@ test("ground bursts reach a building base without crossing intervening terrain",
   };
   stepWeapon(w, false, 0.02, 1, [wall], flat);
   assert.equal(w.structures[0]?.damage, 54);
+});
+
+test("village distant woods keep every visible tree and reduce spawn triangles", async (t) => {
+  t.mock.method(
+    THREE.TextureLoader.prototype,
+    "loadAsync",
+    async () => new THREE.Texture(),
+  );
+  const scene = new THREE.Scene();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const field = buildBocage(
+    scene,
+    controller.signal,
+    new THREE.LoadingManager(),
+  );
+  assert.equal(await field.ready, true);
+  scene.updateMatrixWorld();
+  const woods: THREE.InstancedMesh[] = [];
+  scene.traverse((object) => {
+    if (object instanceof THREE.InstancedMesh && !object.castShadow)
+      woods.push(object);
+  });
+  assert.equal(woods.length, 2);
+  const matrices = (mesh: THREE.InstancedMesh) =>
+    Array.from({ length: mesh.count }, (_, i) => {
+      const m = new THREE.Matrix4();
+      mesh.getMatrixAt(i, m);
+      return m;
+    });
+  // Phase 1 submitted every instance of the two map-wide batches.
+  const source = woods.map(matrices);
+  assert.deepEqual(
+    source.map((batch) => batch.length),
+    [866, 866],
+  );
+  const triangles = () =>
+    woods.reduce(
+      (sum, mesh) =>
+        sum +
+        (mesh.count *
+          (mesh.geometry.index ?? mesh.geometry.getAttribute("position"))
+            .count) /
+          3,
+      0,
+    );
+  const before = triangles();
+  assert.equal(before, 34640);
+  const core = new TankCore((slot) => roles[slot]);
+  core.start({
+    participants: [0, 1, 2],
+    seed: 1000,
+    practice: true,
+    occupation: level,
+  });
+  const { tank, turret } = core.view();
+  const aspect = 16 / 9;
+  const camera = new THREE.PerspectiveCamera(
+    THREE.MathUtils.radToDeg(battleProjection("driver", aspect).verticalFov),
+    aspect,
+    0.1,
+    740,
+  );
+  const frustum = new THREE.Frustum();
+  const frame = (yaw: number) => {
+    const view = battleView({ ...tank, yaw }, turret, "driver");
+    camera.position.set(view.x, view.y, view.z);
+    camera.rotation.set(view.pitch, -view.yaw, view.roll, "YXZ");
+    camera.rotateX(-DRIVER_VIEW.cameraPitch);
+    field.cull(camera);
+    frustum.setFromProjectionMatrix(
+      new THREE.Matrix4().multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse,
+      ),
+    );
+    for (const mesh of woods) assert.ok(frustum.intersectsObject(mesh));
+  };
+  frame(tank.yaw);
+  const after = triangles();
+  t.diagnostic(
+    `16:9 village driver spawn, distant tree triangles: ${before} -> ${after}`,
+  );
+  assert.ok(after > 0 && after <= before * 0.58);
+  const versions = woods.map((m) => m.instanceMatrix.version);
+  frame(tank.yaw);
+  assert.deepEqual(
+    woods.map((m) => m.instanceMatrix.version),
+    versions,
+  );
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2, 0]) {
+    frame(yaw);
+    const visible = woods.map(matrices);
+    assert.equal(visible[0].length, visible[1].length);
+    // Check both parts remain paired, including trees crossing either viewport edge.
+    let slot = 0;
+    const point = new THREE.Vector3();
+    for (const [id, trunk] of source[0].entries()) {
+      if (visible[0][slot]?.equals(trunk)) {
+        assert.ok(visible[1][slot].equals(source[1][id]));
+        slot++;
+        continue;
+      }
+      for (const [part, mesh] of woods.entries()) {
+        const positions = mesh.geometry.getAttribute("position");
+        for (let i = 0; i < positions.count; i++) {
+          point
+            .fromBufferAttribute(positions, i)
+            .applyMatrix4(source[part][id]);
+          assert.ok(
+            !frustum.containsPoint(point),
+            "culled tree crossed the viewport",
+          );
+        }
+      }
+    }
+    assert.equal(slot, visible[0].length);
+  }
+  assert.equal(triangles(), after);
+  controller.abort();
+  assert.equal(scene.children.length, 0);
 });

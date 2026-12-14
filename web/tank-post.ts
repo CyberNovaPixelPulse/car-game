@@ -25,7 +25,6 @@ export interface PostLook {
  */
 export class PostPipeline {
   private composer?: EffectComposer;
-  private passes: { dispose(): void }[] = [];
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -51,15 +50,22 @@ export class PostPipeline {
     const target = new THREE.WebGLRenderTarget(
       Math.round(width * ratio),
       Math.round(height * ratio),
-      { type: THREE.HalfFloatType, samples },
+      // No pass samples scene depth. GTAO builds its own normal/depth buffer.
+      { type: THREE.HalfFloatType, samples, resolveDepthBuffer: false },
     );
     const composer = new EffectComposer(this.renderer, target);
+    // Keep the original ping-pong targets for high-resolution exterior
+    // rendering. GTAO only writes a full-screen blend into the second target.
+    const useAO = quality === "high" && !!this.look.occlusion;
+    const alternate = quality === "high" && !useAO;
+    if (!alternate) {
+      composer.writeBuffer.depthBuffer = false;
+      composer.writeBuffer.samples = 0;
+    }
     composer.setPixelRatio(ratio);
     composer.setSize(width, height);
-    const render = new RenderPass(this.scene, this.camera);
-    composer.addPass(render);
-    this.passes.push(render);
-    if (quality === "high" && this.look.occlusion) {
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    if (useAO) {
       const ao = new GTAOPass(
         this.scene,
         this.camera,
@@ -68,7 +74,6 @@ export class PostPipeline {
       );
       ao.blendIntensity = 0.85;
       composer.addPass(ao);
-      this.passes.push(ao);
     }
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(width * ratio, height * ratio),
@@ -78,8 +83,9 @@ export class PostPipeline {
     );
     composer.addPass(bloom);
     const output = new OutputPass();
+    // Undo the GTAO swap, or alternate complete exterior scene targets.
+    output.needsSwap = useAO || alternate;
     composer.addPass(output);
-    this.passes.push(bloom, output);
     this.composer = composer;
   }
 
@@ -89,9 +95,18 @@ export class PostPipeline {
   }
 
   dispose() {
-    for (const pass of this.passes) pass.dispose();
-    this.passes = [];
-    this.composer?.dispose();
+    if (!this.composer) return;
+    for (const pass of this.composer.passes) {
+      // Three r187 does not release these shaders in the passes' dispose().
+      if (pass instanceof GTAOPass) {
+        pass.gtaoMaterial.dispose();
+        pass.blendMaterial.dispose();
+      } else if (pass instanceof UnrealBloomPass) {
+        pass.materialHighPassFilter.dispose();
+      }
+      pass.dispose();
+    }
+    this.composer.dispose();
     this.composer = undefined;
   }
 }

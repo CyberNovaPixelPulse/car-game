@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { disposeArt } from "./tank-art-materials";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
 const UPPER = 0.33;
@@ -31,7 +32,7 @@ let art: Promise<ArmArt | undefined> | undefined;
 function loadArt(manager?: THREE.LoadingManager) {
   // Only a page can fetch the model; elsewhere the stand-ins remain.
   if (typeof window === "undefined") return Promise.resolve(undefined);
-  art ??= new Promise((resolve) => {
+  art ??= new Promise<ArmArt | undefined>((resolve) => {
     new GLTFLoader(manager).load(
       "/art/crew/hands.glb",
       (gltf) => {
@@ -43,7 +44,10 @@ function loadArt(manager?: THREE.LoadingManager) {
           right = mesh("glove_R"),
           upper = mesh("sleeve_upper"),
           fore = mesh("sleeve_fore");
-        if (!left || !right || !upper || !fore) return resolve(undefined);
+        if (!left || !right || !upper || !fore) {
+          disposeArt(gltf.scene);
+          return resolve(undefined);
+        }
         for (const key of ["grip", "cradle"] as const) {
           const marker = gltf.scene.getObjectByName(`glove_R_${key}`);
           if (marker) HELD[key].copy(marker.position);
@@ -61,6 +65,9 @@ function loadArt(manager?: THREE.LoadingManager) {
       undefined,
       () => resolve(undefined),
     );
+  }).then((loaded) => {
+    if (!loaded) art = undefined;
+    return loaded;
   });
   return art;
 }
@@ -81,6 +88,7 @@ export class ArmMaterials {
 
   dispose() {
     for (const m of this.all) m.dispose();
+    this.all.length = 0;
   }
 }
 
@@ -145,6 +153,9 @@ export class CrewArm {
       const upper = loaded.upper.clone(),
         fore = loaded.fore.clone(),
         glove = loaded.glove[String(this.side)].clone();
+      // Three installs a per-renderer morph texture disposer on this geometry.
+      // A shared glove would keep old renderers alive across role changes.
+      glove.geometry = glove.geometry.clone();
       // A cabin and an exterior renderer can alternate on the same page.
       // Keep their material uniforms independent, sharing only the source maps.
       const material = (glove.material as THREE.Material).clone();
@@ -255,16 +266,19 @@ export class CrewArm {
   }
 
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
-    // The modelled parts share the loaded model's geometry and textures.
     if (this.art) {
+      this.art.glove.geometry.dispose();
       (this.art.glove.material as THREE.Material).dispose();
       for (const part of Object.values(this.art)) part.removeFromParent();
     }
-    for (const part of [this.upper, this.fore, this.hand])
+    for (const part of [this.upper, this.fore, this.hand]) {
+      part.removeFromParent();
       part.traverse((o) => {
         if (o instanceof THREE.Mesh) o.geometry.dispose();
       });
+    }
   }
 
   private showPrimitive(visible: boolean) {

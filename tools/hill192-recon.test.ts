@@ -1,3 +1,4 @@
+import { HILL_192_LEVEL } from "../web/hill192-level";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CrewRole } from "../web/crew";
@@ -5,7 +6,7 @@ import { GameRuntime } from "../web/game-runtime";
 import { HILL_192_ROADS } from "../web/hill192-level";
 import { Session } from "../web/network";
 import type { OccupationLevel } from "../web/tank-occupation";
-import { DRIVE, HILL_192_LEVEL, TankCore } from "../web/tank-core";
+import { DRIVE, TankCore } from "../web/tank-core";
 import { terrainSegmentHit, type TerrainHeightGrid } from "../web/tank-terrain";
 import { FIRE, LOAD, SELECT_AP, WEAPON_TIMING } from "../web/tank-weapons";
 

@@ -7,12 +7,13 @@ export class ArtPreparation {
   private failure?: Error;
   private waiters: { resolve: () => void; reject: (error: Error) => void }[] =
     [];
-  constructor() {
+  constructor(onAssetsReady?: () => void) {
     this.manager.onStart = () => {
       this.busy = true;
     };
     this.manager.onLoad = () => {
       this.busy = false;
+      if (!this.failure) onAssetsReady?.();
       for (const waiter of this.waiters.splice(0)) waiter.resolve();
     };
     this.manager.onError = () => {

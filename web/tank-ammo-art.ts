@@ -9,7 +9,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
  * flying projectiles put their base (and tracer) at the origin.
  *
  * Loaded once and shared by every scene: instances share geometry and
- * materials, so a scene must take its instances out of its graph before it
+ * textures, so a scene must take its instances out of its graph before it
  * disposes its own art.
  */
 export type AmmoPiece =
@@ -46,7 +46,8 @@ export function loadAmmo(manager?: THREE.LoadingManager) {
       return null;
     })
     .then((scene) => {
-      art = scene;
+      if (!scene) request = undefined;
+      art = scene ?? undefined;
       return scene;
     });
   if (manager && art === undefined) {
@@ -56,13 +57,41 @@ export function loadAmmo(manager?: THREE.LoadingManager) {
   return request;
 }
 
-/** A fresh instance of one piece, or undefined until the art has arrived. */
-export function ammoPiece(name: AmmoPiece): THREE.Object3D | undefined {
-  const source = art?.getObjectByName(name);
-  if (!source) return undefined;
-  const copy = source.clone();
-  copy.position.set(0, 0, 0);
-  copy.quaternion.identity();
-  copy.scale.set(1, 1, 1);
-  return copy;
+/**
+ * A rendered material holds its renderer's dispose callback. Never render
+ * the global library's materials directly: a departed renderer would stay
+ * reachable. Share one clone per source within a single renderer instead.
+ */
+export class SceneAmmo {
+  private readonly materials = new Map<THREE.Material, THREE.Material>();
+
+  private local = (source: THREE.Material) => {
+    let material = this.materials.get(source);
+    if (!material) {
+      material = source.clone();
+      this.materials.set(source, material);
+    }
+    return material;
+  };
+
+  piece(name: AmmoPiece, library = art) {
+    const source = library?.getObjectByName(name);
+    if (!source) return undefined;
+    const copy = source.clone();
+    copy.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.material = Array.isArray(object.material)
+        ? object.material.map(this.local)
+        : this.local(object.material);
+    });
+    copy.position.set(0, 0, 0);
+    copy.quaternion.identity();
+    copy.scale.set(1, 1, 1);
+    return copy;
+  }
+
+  dispose() {
+    for (const material of this.materials.values()) material.dispose();
+    this.materials.clear();
+  }
 }

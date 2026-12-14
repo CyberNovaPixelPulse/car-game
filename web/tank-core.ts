@@ -104,8 +104,6 @@ export const BATTLEFIELD = {
   ],
 } as const;
 
-export { HILL_192_LEVEL } from "./hill192-level";
-
 export interface TankState {
   version: 7;
   intel: TeamIntel;

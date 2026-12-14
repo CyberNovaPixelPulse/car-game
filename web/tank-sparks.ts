@@ -443,6 +443,8 @@ export class SparkShower {
   private colour = [0, 0, 0];
 
   private write() {
+    this.geometry.instanceCount = this.count;
+    if (!this.count) return;
     const c = this.colour;
     for (let i = 0; i < this.count; i++) {
       const j = i * 3;
@@ -469,9 +471,8 @@ export class SparkShower {
     for (const a of [this.head, this.tail, this.tint]) {
       a.needsUpdate = true;
       a.clearUpdateRanges();
-      a.addUpdateRange(0, Math.max(1, this.count) * a.itemSize);
+      a.addUpdateRange(0, this.count * a.itemSize);
     }
-    this.geometry.instanceCount = this.count;
   }
 
   dispose() {

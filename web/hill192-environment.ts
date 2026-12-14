@@ -1,3 +1,4 @@
+import { loadModel } from "./load-model";
 import * as THREE from "three";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -15,6 +16,7 @@ import {
   worldPose,
 } from "./hill192-cover";
 import { HILL_192_LEVEL, HILL_192_TERRAIN } from "./hill192-level";
+import { hillDetail } from "./hill192-lod";
 import { disposeArt } from "./tank-art-materials";
 import { terrainHeightAt } from "./tank-terrain";
 import type { OccupationState } from "./tank-occupation";
@@ -483,6 +485,7 @@ export function buildHill192(
   let quality = initialQuality;
   const group = new THREE.Group();
   group.name = "Hill192PastureBlend";
+  const detail = hillDetail(group);
   const textures: THREE.Texture[] = [];
   const roots = new Set<THREE.Object3D>([group]);
   const materials: THREE.Material[] = [];
@@ -499,7 +502,12 @@ export function buildHill192(
     if (rings.checkpoint) rings.checkpoint.visible = checkpoint;
     rings.final.visible = !checkpoint;
   };
+  let released = false;
   const release = () => {
+    if (released) return;
+    released = true;
+    signal.removeEventListener("abort", release);
+    detail.dispose();
     wrecks?.dispose();
     wrecks = undefined;
     group.removeFromParent();
@@ -507,12 +515,13 @@ export function buildHill192(
     roots.clear();
     textures.length = materials.length = cells.length = 0;
   };
-  signal.addEventListener("abort", release, { once: true });
+  if (signal.aborted) release();
+  else signal.addEventListener("abort", release, { once: true });
 
   const loader = new THREE.TextureLoader();
   const texture = async (path: string, repeat = false) => {
     const image = await loader.loadAsync(path);
-    if (signal.aborted) image.dispose();
+    if (released) image.dispose();
     else textures.push(image);
     image.colorSpace = repeat ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     image.wrapS = image.wrapT = repeat
@@ -522,36 +531,39 @@ export function buildHill192(
     return image;
   };
   const key = `${ART}/world.glb`;
-  manager.itemStart(key);
-  const ready = Promise.all([
-    texture(`${ART}/ground.png`),
-    texture(`${ART}/conditions.png`),
-    texture(`${ART}/parcels.png`),
-    texture(`${ART}/distant.jpg`),
-    texture(`${ART}/meadow.jpg`, true),
-    texture("/art/terrain/farm_soil_diff_1k.jpg", true),
-    texture("/art/terrain/muddy_tracks_diff_1k.jpg", true),
-    texture("/art/terrain/old_stone_wall_02_diff_1k.jpg", true),
-    new GLTFLoader()
-      .setMeshoptDecoder(MeshoptDecoder)
-      .loadAsync(key)
-      .then(({ scene: library }) => {
-        if (signal.aborted) disposeArt(library);
-        else roots.add(library);
-        return library;
+  const requests = () =>
+    [
+      texture(`${ART}/ground.png`),
+      texture(`${ART}/conditions.png`),
+      texture(`${ART}/parcels.png`),
+      texture(`${ART}/distant.jpg`),
+      texture(`${ART}/meadow.jpg`, true),
+      texture("/art/terrain/farm_soil_diff_1k.jpg", true),
+      texture("/art/terrain/muddy_tracks_diff_1k.jpg", true),
+      texture("/art/terrain/old_stone_wall_02_diff_1k.jpg", true),
+      new GLTFLoader()
+        .setMeshoptDecoder(MeshoptDecoder)
+        .loadAsync(key)
+        .then(({ scene: library }) => {
+          if (released) disposeArt(library);
+          else roots.add(library);
+          return library;
+        }),
+      fetch(`${ART}/world.json`, { signal }).then((response) => {
+        if (!response.ok)
+          throw new Error(`192 高地的場景資料無法下載（${response.status}）。`);
+        return response.json() as Promise<WorldLayout>;
       }),
-    fetch(`${ART}/world.json`, { signal }).then((response) => {
-      if (!response.ok)
-        throw new Error(`192 高地的場景資料無法下載（${response.status}）。`);
-      return response.json() as Promise<WorldLayout>;
-    }),
-    new GLTFLoader().loadAsync(COVER).then(({ scene: cover }) => {
-      if (signal.aborted) disposeArt(cover);
-      else roots.add(cover);
-      return cover;
-    }),
-  ])
-    .then(
+      loadModel(new GLTFLoader(), COVER, signal).then(({ scene: cover }) => {
+        if (released) disposeArt(cover);
+        else roots.add(cover);
+        return cover;
+      }),
+    ] as const;
+  if (!released) manager.itemStart(key);
+  const downloads = released ? undefined : Promise.all(requests());
+  const ready = downloads
+    ?.then(
       ([
         groundMask,
         conditionMask,
@@ -565,7 +577,7 @@ export function buildHill192(
         layout,
         cover,
       ]) => {
-        if (signal.aborted) return false;
+        if (released) return false;
         const ground = pastureMaterial({
           groundMask,
           conditionMask,
@@ -589,6 +601,7 @@ export function buildHill192(
             west += TERRAIN_TILE
           ) {
             const tile = new THREE.Mesh(terrainTile(west, north), ground);
+            tile.name = "HillTerrain";
             tile.receiveShadow = true;
             group.add(tile);
           }
@@ -614,6 +627,7 @@ export function buildHill192(
         putHedgePlanting(cellMap, group, library, hedgeSet, quality);
         putCover(cellMap, group, cover, coverSet, quality);
         cells = [...cellMap.values()];
+        detail.prepare();
         wrecks = buildWrecks(manager);
         scene.add(wrecks.group);
         rings = addGoalRings(group);
@@ -625,13 +639,14 @@ export function buildHill192(
       },
     )
     .catch((error: unknown) => {
+      release();
       if (!signal.aborted) console.warn("192 高地場景載入失敗。", error);
       return false;
     })
     .finally(() => manager.itemEnd(key));
 
   return {
-    ready,
+    ready: ready ?? Promise.resolve(false),
     get sun() {
       return sun;
     },
@@ -644,12 +659,14 @@ export function buildHill192(
           if (batch.band) Object.assign(batch, batch.band(quality));
       lastX = Infinity;
     },
+    cull: detail.cull,
     update(x: number, z: number, objective?: OccupationState["stage"]) {
       if (objective !== stage) {
         stage = objective;
         showObjective();
       }
       if (Math.hypot(lastX - x, lastZ - z) < 5) return;
+      detail.restore();
       lastX = x;
       lastZ = z;
       wrecks?.update(x, z);
@@ -663,3 +680,5 @@ export function buildHill192(
     },
   };
 }
+
+export { warmHillPrograms } from "./hill192-programs";

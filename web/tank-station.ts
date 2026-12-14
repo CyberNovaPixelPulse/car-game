@@ -1,3 +1,4 @@
+import { setText, setIfChanged } from "./hud-dom";
 import { ROLE_LABELS, type CrewRole } from "./crew";
 import type { TankState } from "./tank-core";
 import { ENEMY_LABELS } from "./tank-enemies";
@@ -249,11 +250,11 @@ export function mountStation(
     },
     presentPause(waiting?: BattlePause) {
       const enteringPause = pause.hidden && waiting;
-      pause.hidden = !waiting;
+      setIfChanged(pause, "hidden", !waiting);
       if (enteringPause) window.scrollTo(0, 0);
       if (waiting) {
         const text = `戰鬥暫停・等待${waiting.waitingFor.join("、")}重新連線，剩餘 ${waiting.remaining} 秒。所有操作與戰況已凍結。`;
-        if (pause.textContent !== text) pause.textContent = text;
+        if (pause.textContent !== text) setText(pause, text);
       }
     },
     showPracticePause() {
@@ -287,13 +288,16 @@ function bindRadioSubtitle(root: HTMLElement, now = () => performance.now()) {
       cue = line?.cue;
       since = now();
       if (line) {
-        panel.dataset.cue = line.cue;
-        speaker.textContent = `${line.speaker}無線電`;
-        text.textContent = line.text;
+        setIfChanged(panel.dataset, "cue", line.cue);
+        setText(speaker, `${line.speaker}無線電`);
+        setText(text, line.text);
       }
     }
-    panel.hidden =
-      !line || (line.cue === "victory" && now() - since > RADIO_SECONDS * 1000);
+    setIfChanged(
+      panel,
+      "hidden",
+      !line || (line.cue === "victory" && now() - since > RADIO_SECONDS * 1000),
+    );
   };
 }
 
@@ -334,42 +338,54 @@ function bindBattleHud(
     const { tank, turret, battle, occupation } = state;
     presentRadio(state);
     if (occupation) {
-      wave.dataset.occupationPhase = occupation.phase;
-      wave.textContent = occupationStatusText(occupation, battle.failed);
-    } else if (practice) wave.textContent = "單人練習・一位真人與兩位 AI";
+      setIfChanged(wave.dataset, "occupationPhase", occupation.phase);
+      setText(wave, occupationStatusText(occupation, battle.failed));
+    } else if (practice) setText(wave, "單人練習・一位真人與兩位 AI");
     else {
       const living = state.intel.contacts.filter((enemy) => enemy.hp > 0);
       const visible = living.filter((enemy) => enemy.visible).length;
       const stale = living.length - visible;
-      wave.textContent = `第 ${battle.wave} / ${TANK_RULES.waves} 波 · 目前觀測敵車 ${visible}${stale ? ` · 舊情報 ${stale}` : ""}`;
+      setText(
+        wave,
+        `第 ${battle.wave} / ${TANK_RULES.waves} 波 · 目前觀測敵車 ${visible}${stale ? ` · 舊情報 ${stale}` : ""}`,
+      );
     }
     const magnitude = Math.abs(tank.speed);
     const displaySpeed = role === "driver" ? magnitude * 3.6 : magnitude;
-    speed.textContent = displaySpeed.toFixed(1);
-    motion.textContent = tank.blocked
-      ? "受阻"
-      : magnitude < 0.05
-        ? "靜止"
-        : tank.speed > 0
-          ? "前進"
-          : "倒車";
-    contact.textContent = tank.blocked ? "車體受阻" : "車體正常";
-    heading.textContent = `${Math.round((tank.yaw * 180) / Math.PI) % 360}°`;
+    setText(speed, displaySpeed.toFixed(1));
+    setText(
+      motion,
+      tank.blocked
+        ? "受阻"
+        : magnitude < 0.05
+          ? "靜止"
+          : tank.speed > 0
+            ? "前進"
+            : "倒車",
+    );
+    setText(contact, tank.blocked ? "車體受阻" : "車體正常");
+    setText(heading, `${Math.round((tank.yaw * 180) / Math.PI) % 360}°`);
     const gun = cannonWorldPose(tank, turret);
     const azimuth = gun.yaw % (Math.PI * 2);
-    turretHeading.textContent = `${degrees(azimuth < 0 ? azimuth + Math.PI * 2 : azimuth)}°`;
-    turretPitch.textContent = `${degrees(gun.pitch)}°`;
-    health.textContent = `${Math.round(tank.hp * 10) / 10}/${TANK_RULES.maxHp}`;
-    damageWarning.textContent = battle.lastDamage
-      ? `敵彈命中！車體受損 ${battle.lastDamage}`
-      : "";
+    setText(
+      turretHeading,
+      `${degrees(azimuth < 0 ? azimuth + Math.PI * 2 : azimuth)}°`,
+    );
+    setText(turretPitch, `${degrees(gun.pitch)}°`);
+    setText(health, `${Math.round(tank.hp * 10) / 10}/${TANK_RULES.maxHp}`);
+    setText(
+      damageWarning,
+      battle.lastDamage ? `敵彈命中！車體受損 ${battle.lastDamage}` : "",
+    );
     root.classList.toggle("under-fire", state.time - battle.lastHitAt < 1);
 
     const finished = battle.failed || battle.won;
     const enteringResult = result.hidden && finished;
-    outcome.hidden = result.hidden = returnButton.hidden = !finished;
-    result.textContent = battle.failed ? "戰鬥失敗" : "戰鬥勝利";
-    result.dataset.outcome = battle.failed ? "failed" : "won";
+    setIfChanged(outcome, "hidden", !finished);
+    setIfChanged(result, "hidden", !finished);
+    setIfChanged(returnButton, "hidden", !finished);
+    setText(result, battle.failed ? "戰鬥失敗" : "戰鬥勝利");
+    setIfChanged(result.dataset, "outcome", battle.failed ? "failed" : "won");
     if (enteringResult) window.scrollTo(0, 0);
 
     const calibrationNeedle =
@@ -379,10 +395,12 @@ function bindBattleHud(
     presentWeapon?.(state.weapon);
     const bow = state.weapon.bow;
     if (bow && bowHeat && bowStatus && bowShots) {
-      bowHeat.textContent = String(Math.round(bow.heat * 100));
-      bowStatus.textContent =
-        state.time < bow.coolUntil ? "過熱冷卻中" : "可以射擊";
-      bowShots.textContent = String(bow.shots);
+      setText(bowHeat, String(Math.round(bow.heat * 100)));
+      setText(
+        bowStatus,
+        state.time < bow.coolUntil ? "過熱冷卻中" : "可以射擊",
+      );
+      setText(bowShots, String(bow.shots));
     }
     presentRole?.(state, calibrationNeedle);
   };
@@ -404,16 +422,17 @@ function bindWeaponStatus(root: HTMLElement) {
     ejecting: "正在退殼",
   };
   return (weapon: TankState["weapon"]) => {
-    selectedShell.textContent = SHELL_LABELS[weapon.selectedShell];
-    chamberShell.textContent = weapon.chamberShell
-      ? `${SHELL_LABELS[weapon.chamberShell]}（已鎖定）`
-      : "無";
-    chamber.textContent = weapon.jam.active
-      ? "卡彈"
-      : chamberText[weapon.chamber];
-    load.textContent = String(Math.round(weapon.loadProgress * 100));
-    progress.value = weapon.loadProgress * 100;
-    shots.textContent = String(weapon.shotsFired);
+    setText(selectedShell, SHELL_LABELS[weapon.selectedShell]);
+    setText(
+      chamberShell,
+      weapon.chamberShell
+        ? `${SHELL_LABELS[weapon.chamberShell]}（已鎖定）`
+        : "無",
+    );
+    setText(chamber, weapon.jam.active ? "卡彈" : chamberText[weapon.chamber]);
+    setText(load, String(Math.round(weapon.loadProgress * 100)));
+    setIfChanged(progress, "value", weapon.loadProgress * 100);
+    setText(shots, String(weapon.shotsFired));
   };
 }
 
@@ -457,48 +476,61 @@ function bindGunnerHud(root: HTMLElement) {
   const targets = readout(root, "target-status");
   const flight = readout(root, "flight-status");
   return (state: TankState) => {
-    yawRate.textContent = `${degrees(state.turret.yawRate)}°/s`;
-    pitchRate.textContent = `${degrees(state.turret.pitchRate)}°/s`;
+    setText(yawRate, `${degrees(state.turret.yawRate)}°/s`);
+    setText(pitchRate, `${degrees(state.turret.pitchRate)}°/s`);
     // The crosshair follows the gun's bore line on screen (web/tank-scene.ts),
     // so a turned head simply sees it slide aside.
     const turned = state.turret.look;
-    look.textContent =
+    setText(
+      look,
       Math.abs(turned) < 0.02
         ? "正前方"
-        : `${turned > 0 ? "右" : "左"} ${Math.round(Math.abs((turned * 180) / Math.PI))}°`;
+        : `${turned > 0 ? "右" : "左"} ${Math.round(Math.abs((turned * 180) / Math.PI))}°`,
+    );
 
-    smoke.textContent = sightReadout(state, false);
+    setText(smoke, sightReadout(state, false));
     const contacts = state.intel.contacts;
     const visible = contacts.filter((enemy) => enemy.visible && enemy.hp > 0);
-    warning.textContent = visible
-      .filter((enemy) => enemy.phase === "warning")
-      .map(
-        (enemy) =>
-          `${ENEMY_LABELS[enemy.kind]} 正在瞄準，即將開火！移動或尋找掩護`,
-      )
-      .join("；");
-    activity.textContent = [
-      ...new Set(
-        visible
-          .map((enemy) =>
-            enemy.phase === "searching"
-              ? "觀測敵車搜尋中"
-              : enemy.phase === "blind-fire"
-                ? "敵車失去視線，短暫瞄準最後已見位置"
-                : "",
-          )
-          .filter(Boolean),
-      ),
-    ].join("；");
-    targets.textContent =
+    setText(
+      warning,
+      visible
+        .filter((enemy) => enemy.phase === "warning")
+        .map(
+          (enemy) =>
+            `${ENEMY_LABELS[enemy.kind]} 正在瞄準，即將開火！移動或尋找掩護`,
+        )
+        .join("；"),
+    );
+    setText(
+      activity,
+      [
+        ...new Set(
+          visible
+            .map((enemy) =>
+              enemy.phase === "searching"
+                ? "觀測敵車搜尋中"
+                : enemy.phase === "blind-fire"
+                  ? "敵車失去視線，短暫瞄準最後已見位置"
+                  : "",
+            )
+            .filter(Boolean),
+        ),
+      ].join("；"),
+    );
+    setText(
+      targets,
       contacts
         .map((enemy) => contactReadout(enemy, state.time, true))
-        .join("；") || "目前沒有觀測到敵車";
-    flight.textContent = state.weapon.projectiles.length
-      ? "砲彈飛行中"
-      : state.weapon.impacts.length
-        ? "砲彈命中"
-        : "";
+        .join("；") || "目前沒有觀測到敵車",
+    );
+    setText(
+      flight,
+      state.weapon.projectiles.length
+        ? "砲彈飛行中"
+        : state.weapon.impacts.length
+          ? "砲彈命中"
+          : "",
+    );
   };
 }
 
@@ -528,28 +560,39 @@ function bindLoaderHud(root: HTMLElement) {
     const { weapon, time } = state;
     const stunned = time < weapon.stunnedUntil;
     const machineGun = weapon.mode === "machine-gun";
-    mode.textContent = modeText[weapon.mode];
-    interior.hidden = loading.hidden = work.hidden = machineGun;
-    mg.hidden = intel.hidden = !machineGun;
-    repair.hidden = weapon.mode !== "repair";
-    loadingHelp.hidden = weapon.mode !== "loading";
-    posture.textContent = stunned
-      ? "彈殼命中・暈眩，全部操作暫停"
-      : weapon.crouching
-        ? "蹲下避險・無法工作"
-        : weapon.stunnedUntil > 0 && time < weapon.stunnedUntil + 2
-          ? "已恢復・可以工作"
-          : "站立・可以工作";
-    workspace.dataset.posture = stunned
-      ? "stunned"
-      : weapon.crouching
-        ? "crouching"
-        : "standing";
-    remaining.textContent = stunned
-      ? `${(Math.ceil((weapon.stunnedUntil - time) * 10) / 10).toFixed(1)} 秒`
-      : "";
-    ejection.textContent =
-      weapon.chamber === "ejecting" ? "彈殼即將退出！按住 C 蹲下避開" : "";
+    setText(mode, modeText[weapon.mode]);
+    setIfChanged(interior, "hidden", machineGun);
+    setIfChanged(loading, "hidden", machineGun);
+    setIfChanged(work, "hidden", machineGun);
+    setIfChanged(mg, "hidden", !machineGun);
+    setIfChanged(intel, "hidden", !machineGun);
+    setIfChanged(repair, "hidden", weapon.mode !== "repair");
+    setIfChanged(loadingHelp, "hidden", weapon.mode !== "loading");
+    setText(
+      posture,
+      stunned
+        ? "彈殼命中・暈眩，全部操作暫停"
+        : weapon.crouching
+          ? "蹲下避險・無法工作"
+          : weapon.stunnedUntil > 0 && time < weapon.stunnedUntil + 2
+            ? "已恢復・可以工作"
+            : "站立・可以工作",
+    );
+    setIfChanged(
+      workspace.dataset,
+      "posture",
+      stunned ? "stunned" : weapon.crouching ? "crouching" : "standing",
+    );
+    setText(
+      remaining,
+      stunned
+        ? `${(Math.ceil((weapon.stunnedUntil - time) * 10) / 10).toFixed(1)} 秒`
+        : "",
+    );
+    setText(
+      ejection,
+      weapon.chamber === "ejecting" ? "彈殼即將退出！按住 C 蹲下避開" : "",
+    );
     presentRepair(state, needle);
     presentMachineGun(state, stunned);
     presentJam(state);
@@ -579,41 +622,47 @@ function bindMachineGunHud(root: HTMLElement) {
     const rounds = mg.belt?.rounds ?? MG_RULES.beltCapacity;
     const reloadRemaining = (mg.belt?.reloadUntil ?? 0) - state.time;
     hud.toggleAttribute("data-overheated", overheated);
-    heading.textContent = `${degrees((state.tank.yaw + mg.yaw) % (Math.PI * 2))}°`;
+    setText(heading, `${degrees((state.tank.yaw + mg.yaw) % (Math.PI * 2))}°`);
     // Swung round to one end of its 270°: it will go no further that way.
     const atStop = gunAtStop(mg.yaw, state.turret.yaw);
-    stop.textContent = atStop
-      ? `（已轉到${atStop > 0 ? "右" : "左"}側極限）`
-      : "";
-    pitch.textContent = `${degrees(mg.pitch)}°`;
-    heat.textContent = String(Math.round(mg.heat * 100));
-    progress.value = mg.heat * 100;
-    status.textContent = stunned
-      ? "暈眩・無法射擊"
-      : crouching
-        ? "蹲下・無法射擊"
-        : overheated
-          ? "過熱・強制冷卻"
-          : reloadRemaining > 0
-            ? "換帶中"
-            : rounds === 0
-              ? "彈帶用盡"
-              : "可以射擊";
-    cooldown.textContent = overheated
-      ? `${(mg.coolUntil - state.time).toFixed(1)} 秒`
-      : "";
-    belt.textContent = String(rounds);
+    setText(stop, atStop ? `（已轉到${atStop > 0 ? "右" : "左"}側極限）` : "");
+    setText(pitch, `${degrees(mg.pitch)}°`);
+    setText(heat, String(Math.round(mg.heat * 100)));
+    setIfChanged(progress, "value", mg.heat * 100);
+    setText(
+      status,
+      stunned
+        ? "暈眩・無法射擊"
+        : crouching
+          ? "蹲下・無法射擊"
+          : overheated
+            ? "過熱・強制冷卻"
+            : reloadRemaining > 0
+              ? "換帶中"
+              : rounds === 0
+                ? "彈帶用盡"
+                : "可以射擊",
+    );
+    setText(
+      cooldown,
+      overheated ? `${(mg.coolUntil - state.time).toFixed(1)} 秒` : "",
+    );
+    setText(belt, String(rounds));
     const reloadLabel = overheated || stunned || crouching ? "換帶中 " : "";
-    reload.textContent =
+    setText(
+      reload,
       reloadRemaining > 0
         ? `· ${reloadLabel}${(Math.ceil(reloadRemaining * 10) / 10).toFixed(1)} 秒`
-        : "";
-    shots.textContent = String(mg.shots);
-    smoke.textContent = sightReadout(state, true);
-    targets.textContent =
+        : "",
+    );
+    setText(shots, String(mg.shots));
+    setText(smoke, sightReadout(state, true));
+    setText(
+      targets,
       state.intel.contacts
         .map((enemy) => contactReadout(enemy, state.time, false))
-        .join("；") || "目前沒有觀測到敵車";
+        .join("；") || "目前沒有觀測到敵車",
+    );
   };
 }
 
@@ -623,20 +672,27 @@ function bindJamGame(root: HTMLElement) {
   const zone = readout(game, "jam-zone");
   const needle = readout(game, "jam-needle");
   const result = readout(game, "jam-result");
-  zone.style.width = `${JAM_RULES.width * 100}%`;
+  setIfChanged(zone.style, "width", `${JAM_RULES.width * 100}%`);
 
   return ({ weapon, time }: TankState) => {
     const jam = weapon.jam;
     const cleared = jam.result === "cleared";
-    title.textContent = cleared ? "故障已排除" : "卡彈：停在目標區";
-    game.hidden = weapon.mode !== "loading" || (!jam.active && !cleared);
-    zone.style.left = `${jam.zone * 100}%`;
-    needle.style.left = `${jam.needle * 100}%`;
-    result.textContent = cleared
-      ? "解除成功，繼續裝填"
-      : jam.result === "failed"
-        ? `未命中，重試倒數 ${Math.max(0, jam.retryAt - time).toFixed(1)} 秒`
-        : "按空白鍵停針";
+    setText(title, cleared ? "故障已排除" : "卡彈：停在目標區");
+    setIfChanged(
+      game,
+      "hidden",
+      weapon.mode !== "loading" || (!jam.active && !cleared),
+    );
+    setIfChanged(zone.style, "left", `${jam.zone * 100}%`);
+    setIfChanged(needle.style, "left", `${jam.needle * 100}%`);
+    setText(
+      result,
+      cleared
+        ? "解除成功，繼續裝填"
+        : jam.result === "failed"
+          ? `未命中，重試倒數 ${Math.max(0, jam.retryAt - time).toFixed(1)} 秒`
+          : "按空白鍵停針",
+    );
   };
 }
 
@@ -656,11 +712,13 @@ function bindSharedCalibration(root: HTMLElement) {
           ? "校準失敗・停修兩秒"
           : "上次校準失敗・停修已結束",
     };
-    panel.hidden = calibration.result === "idle";
-    message.textContent = messages[calibration.result];
+    setIfChanged(panel, "hidden", calibration.result === "idle");
+    setText(message, messages[calibration.result]);
     // Keep rapid degree updates outside the live status.
-    sharedNeedle.textContent =
-      calibration.result === "active" ? `・指針 ${needle.toFixed(0)}°` : "";
+    setText(
+      sharedNeedle,
+      calibration.result === "active" ? `・指針 ${needle.toFixed(0)}°` : "",
+    );
   };
 }
 
@@ -673,18 +731,29 @@ function bindRepairWorkspace(root: HTMLElement) {
   const pointer = panel.querySelector<SVGElement>(".calibration-needle")!;
   const width = REPAIR_RULES.calibrationWidth * 360;
   const perfectWidth = REPAIR_RULES.perfectWidth * 360;
-  zone.style.strokeDasharray = `${REPAIR_RULES.calibrationWidth} 1`;
-  perfect.style.strokeDasharray = `${REPAIR_RULES.perfectWidth} 1`;
+  setIfChanged(
+    zone.style,
+    "strokeDasharray",
+    `${REPAIR_RULES.calibrationWidth} 1`,
+  );
+  setIfChanged(
+    perfect.style,
+    "strokeDasharray",
+    `${REPAIR_RULES.perfectWidth} 1`,
+  );
 
   return ({ repair, battle, time }: TankState, needle: number) => {
     const calibration = repair.calibration;
-    panel.hidden = calibration.result !== "active";
+    setIfChanged(panel, "hidden", calibration.result !== "active");
     const target = calibration.target * 360;
     const perfectStart = target + (width - perfectWidth) / 2;
-    zone.style.transform = `rotate(${target - 90}deg)`;
-    perfect.style.transform = `rotate(${perfectStart - 90}deg)`;
-    pointer.style.transform = `rotate(${needle}deg)`;
-    position.textContent = `指針 ${needle.toFixed(0)}° · 目標 ${target.toFixed(0)}°–${(target + width).toFixed(0)}° · 完美 ${perfectStart.toFixed(0)}°–${(perfectStart + perfectWidth).toFixed(0)}°`;
+    setIfChanged(zone.style, "transform", `rotate(${target - 90}deg)`);
+    setIfChanged(perfect.style, "transform", `rotate(${perfectStart - 90}deg)`);
+    setIfChanged(pointer.style, "transform", `rotate(${needle}deg)`);
+    setText(
+      position,
+      `指針 ${needle.toFixed(0)}° · 目標 ${target.toFixed(0)}°–${(target + width).toFixed(0)}° · 完美 ${perfectStart.toFixed(0)}°–${(perfectStart + perfectWidth).toFixed(0)}°`,
+    );
     const waitReason =
       repair.failureUntil > battle.lastHitAt + REPAIR_RULES.damageWait
         ? "校準失敗等待"
@@ -700,6 +769,6 @@ function bindRepairWorkspace(root: HTMLElement) {
       ready: "已停穩・按住 R 維修",
       repairing: "維修中・每秒回復 2 HP",
     };
-    status.textContent = messages[repair.status];
+    setText(status, messages[repair.status]);
   };
 }

@@ -3,7 +3,7 @@ import { PostPipeline } from "./tank-post";
 import { noteRenderer } from "./tank-vehicle-model";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { ammoPiece, loadAmmo, type AmmoPiece } from "./tank-ammo-art";
+import { SceneAmmo, loadAmmo, type AmmoPiece } from "./tank-ammo-art";
 import { disposeArt } from "./tank-art-materials";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
 import type { TankState } from "./tank-core";
@@ -67,9 +67,10 @@ export class TankInteriorScene {
   private rackRound?: THREE.Object3D;
   /** Shared ammunition instances, taken out before the scene's own art is freed. */
   private borrowed: THREE.Object3D[] = [];
+  private ammo = new SceneAmmo();
   private textures: THREE.Texture[] = [];
   private materials: THREE.Material[] = [];
-  private envMap?: THREE.Texture;
+  private roomTarget?: THREE.WebGLRenderTarget;
   private post?: PostPipeline;
   private software = false;
   private dirty = true;
@@ -110,14 +111,19 @@ export class TankInteriorScene {
       occlusion: true,
     });
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.scene.background = new THREE.Color(0x0d0f0e);
     // Soft room reflections so brass and oiled steel read as metal.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
-    this.scene.environment = this.envMap;
+    const room = new RoomEnvironment();
+    try {
+      this.roomTarget = pmrem.fromScene(room, 0.04);
+      this.scene.environment = this.roomTarget.texture;
+    } finally {
+      room.dispose();
+      pmrem.dispose();
+    }
     this.scene.environmentIntensity = 0.32;
     this.scene.add(new THREE.HemisphereLight(0xf1eedf, 0x2e2a22, 0.55));
     // The dome lamp over the loader's side, a cool fill from the far side.
@@ -168,7 +174,10 @@ export class TankInteriorScene {
 
     const loader = new GLTFLoader(this.assets.manager);
     loader.load("/art/interior/sherman_turret.glb", (gltf) => {
-      if (this.disposed) return;
+      if (this.disposed) {
+        disposeArt(gltf.scene);
+        return;
+      }
       const art = gltf.scene;
       art.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -207,7 +216,7 @@ export class TankInteriorScene {
   private placeAmmo(art: THREE.Object3D) {
     if (this.disposed) return;
     const borrow = (piece: AmmoPiece, parent: THREE.Object3D) => {
-      const model = ammoPiece(piece);
+      const model = this.ammo.piece(piece);
       if (model) {
         parent.add(model);
         this.borrowed.push(model);
@@ -403,11 +412,14 @@ export class TankInteriorScene {
     // Shared ammunition art outlives this scene: detach it before freeing ours.
     for (const model of this.borrowed) model.removeFromParent();
     this.borrowed = [];
+    this.ammo.dispose();
+    this.roundModels.clear();
+    this.rackRound = undefined;
     disposeArt(this.scene, {
       materials: this.materials,
       textures: this.textures,
     });
-    this.envMap?.dispose();
+    this.roomTarget?.dispose();
     this.post?.dispose();
     this.renderer?.dispose();
     this.renderer?.forceContextLoss();

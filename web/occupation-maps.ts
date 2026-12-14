@@ -1,9 +1,3 @@
-import { BOCAGE_FIELDS, BOCAGE_LEVEL, BOCAGE_ROADS } from "./bocage-level";
-import {
-  HILL_192_FIELDS,
-  HILL_192_LEVEL,
-  HILL_192_ROADS,
-} from "./hill192-level";
 import {
   currentObjective,
   type OccupationLevel,
@@ -50,9 +44,12 @@ export interface OccupationMap {
   }[];
 }
 
-export const OCCUPATION_MAPS: readonly OccupationMap[] = [
+type MenuMap = Omit<OccupationMap, "level" | "roads" | "fields"> & {
+  id: OccupationLevelId;
+};
+export const OCCUPATION_MAPS: readonly MenuMap[] = [
   {
-    level: HILL_192_LEVEL,
+    id: "hill-192",
     place: "192 高地",
     title: "192 高地占領戰",
     briefing:
@@ -72,22 +69,63 @@ export const OCCUPATION_MAPS: readonly OccupationMap[] = [
         text: "幹得好，鐵錘三號！192 高地已在我軍手中，步兵正上來接防。原地待命。通話完畢。",
       },
     },
-    roads: HILL_192_ROADS,
-    fields: HILL_192_FIELDS,
   },
   {
-    level: BOCAGE_LEVEL,
+    id: "bocage-village",
     place: "樹籬村莊十字路口",
     title: "樹籬村莊突破戰",
     briefing:
       "穿過樹籬田野與低窪農路，奪下教堂旁的村莊十字路口。虎式守在教堂墓園，留意東側巡邏車。",
-    roads: BOCAGE_ROADS,
-    fields: BOCAGE_FIELDS,
   },
 ];
 
+export function mapDetails(id: OccupationLevelId) {
+  return OCCUPATION_MAPS.find((map) => map.id === id)!;
+}
+
+const loaded = new Map<OccupationLevelId, OccupationMap>();
+const pending = new Map<OccupationLevelId, Promise<OccupationMap>>();
+
+async function readMap(id: OccupationLevelId): Promise<OccupationMap> {
+  const details = mapDetails(id);
+  if (id === "hill-192") {
+    await (await import("./hill192-height")).prepareHeight();
+    const hill = await import("./hill192-level");
+    return {
+      ...details,
+      level: hill.HILL_192_LEVEL,
+      roads: hill.HILL_192_ROADS,
+      fields: hill.HILL_192_FIELDS,
+    };
+  }
+  const village = await import("./bocage-level");
+  return {
+    ...details,
+    level: village.BOCAGE_LEVEL,
+    roads: village.BOCAGE_ROADS,
+    fields: village.BOCAGE_FIELDS,
+  };
+}
+
+export function loadOccupationMap(id: OccupationLevelId) {
+  const existing = loaded.get(id);
+  if (existing) return Promise.resolve(existing);
+  const request = pending.get(id);
+  if (request) return request;
+  const loading = readMap(id)
+    .then((map) => {
+      loaded.set(id, map);
+      return map;
+    })
+    .finally(() => pending.delete(id));
+  pending.set(id, loading);
+  return loading;
+}
+
 export function occupationMap(id: OccupationLevelId) {
-  return OCCUPATION_MAPS.find((map) => map.level.id === id)!;
+  const map = loaded.get(id);
+  if (!map) throw new Error("尚未載入關卡 " + id);
+  return map;
 }
 
 /** The short mark of an objective name: 「A 點」 from 「A 點・南側農莊路口」. */

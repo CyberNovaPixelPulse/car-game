@@ -5,7 +5,7 @@ import { PostPipeline } from "./tank-post";
 import { STILL_HEAD } from "./tank-camera-motion";
 import { applyHeadOffset, headStamp } from "./tank-head-camera";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
-import { BATTLEFIELD, HILL_192_LEVEL, type TankState } from "./tank-core";
+import { BATTLEFIELD, type TankState } from "./tank-core";
 import type { TankBattlefield } from "./tank-occupation";
 import { terrainSegmentHit } from "./tank-terrain";
 import { restingHullPitch, restingHullRoll } from "./tank-suspension";
@@ -16,8 +16,8 @@ import {
   noteRenderer,
 } from "./tank-vehicle-model";
 import { M2Mount } from "./tank-m2-mount";
-import { buildHill192, HILL_192_LIGHT } from "./hill192-environment";
-import { buildBocage, BOCAGE_LIGHT } from "./bocage-environment";
+import type { buildHill192 } from "./hill192-environment";
+
 import { occupationMap } from "./occupation-maps";
 import { buildNormandy } from "./tank-environment";
 import { ArtPreparation, finishPreparation } from "./tank-art-preparation";
@@ -45,6 +45,7 @@ const LOD_RANGE = 28;
 /** Role-specific exterior presentation; authority alone moves the shared hull. */
 export class TankScene {
   private renderer!: THREE.WebGLRenderer;
+  private warmPrograms?: { finish(): void; dispose(): void };
   private disposed = false;
   private sky?: THREE.DataTexture;
   private post!: PostPipeline;
@@ -67,14 +68,22 @@ export class TankScene {
   private mount = new THREE.Group();
   private sightDirection = new THREE.Vector3();
   private sight?: HTMLElement;
-  private assets = new ArtPreparation();
+  private frozenFrame = false;
+  private assets = new ArtPreparation(() => {
+    this.lastVisual = "";
+    this.lastShadow = "";
+  });
   private environment = new AbortController();
   private fieldPrepared = false;
+  private landscape?:
+    | typeof import("./hill192-environment")
+    | typeof import("./bocage-environment");
   /** A large occupation map: its sun and shadow map follow our tank. */
-  private groundTerrain?: (typeof HILL_192_LEVEL)["battlefield"]["terrain"];
+  private groundTerrain?: TankBattlefield["terrain"];
   private wideField?: {
     name: string;
-    art: Omit<ReturnType<typeof buildHill192>, "setQuality"> & {
+    art: Omit<ReturnType<typeof buildHill192>, "setQuality" | "cull"> & {
+      cull?(camera: THREE.PerspectiveCamera): void;
       setQuality?(quality: SceneQuality): void;
     };
     sun: readonly number[];
@@ -122,6 +131,7 @@ export class TankScene {
       radius: 0.32,
       threshold: 1.35,
     });
+    preloadVehicles(this.assets.manager);
     this.player = new VehicleModel("sherman", this.assets.manager);
     this.tank = this.player.root;
     this.turret = this.player.turret;
@@ -165,7 +175,6 @@ export class TankScene {
         this.scene.backgroundIntensity = 0.8;
       },
     );
-    preloadVehicles(this.assets.manager);
     this.scene.add(this.tank);
     this.scene.add(this.mount);
     if (this.view === "driver") {
@@ -248,6 +257,7 @@ export class TankScene {
 
   /** Recoil and hit shake strength, 0 to 1 (the 鏡頭震動 settings). */
   setShake(scale: number) {
+    if (scale !== this.shakeScale) this.lastVisual = "";
     this.shakeScale = scale;
     this.effects.setShake(scale);
   }
@@ -290,21 +300,26 @@ export class TankScene {
     if (levelId) {
       const hill = levelId === "hill-192";
       this.groundTerrain = occupationMap(levelId).level.battlefield.terrain;
-      const light = hill ? HILL_192_LIGHT : BOCAGE_LIGHT;
+      const landscape = this.landscape!;
+      const light =
+        "buildHill192" in landscape
+          ? landscape.HILL_192_LIGHT
+          : landscape.BOCAGE_LIGHT;
       this.wideField = {
         name: hill ? "192 高地" : "樹籬村莊",
-        art: hill
-          ? buildHill192(
-              this.scene,
-              this.environment.signal,
-              this.assets.manager,
-              this.quality,
-            )
-          : buildBocage(
-              this.scene,
-              this.environment.signal,
-              this.assets.manager,
-            ),
+        art:
+          "buildHill192" in landscape
+            ? landscape.buildHill192(
+                this.scene,
+                this.environment.signal,
+                this.assets.manager,
+                this.quality,
+              )
+            : landscape.buildBocage(
+                this.scene,
+                this.environment.signal,
+                this.assets.manager,
+              ),
         sun: light.sun,
       };
       this.scene.fog = hill
@@ -324,6 +339,13 @@ export class TankScene {
     }
   }
   async prepare(state: TankState) {
+    if (state.occupation) {
+      this.landscape =
+        state.occupation.levelId === "hill-192"
+          ? await import("./hill192-environment")
+          : await import("./bocage-environment");
+      if (this.disposed) throw new Error("視野準備已取消。");
+    }
     this.prepareField(state);
     await this.assets.wait();
     if (this.wideField && !(await this.wideField.art.ready))
@@ -332,14 +354,33 @@ export class TankScene {
     this.render(state); // Instantiate authority-provided vehicle art, without advancing any rules.
     await this.assets.wait();
     if (this.disposed) throw new Error("視野準備已取消。");
+    if (
+      !this.software &&
+      this.landscape &&
+      "warmHillPrograms" in this.landscape
+    ) {
+      this.warmPrograms ??= this.landscape.warmHillPrograms(
+        this.renderer,
+        this.scene,
+        this.camera,
+        this.sun,
+        () => this.quality !== "low",
+      );
+    }
     await this.renderer.compileAsync(this.scene, this.camera);
     if (this.disposed) throw new Error("視野準備已取消。");
+    this.warmPrograms?.finish();
     this.lastVisual = "";
     this.render(state);
     await finishPreparation(this.renderer, () => this.disposed);
   }
   /** `held` are this client's held keys; only the driver's cockpit reads them. */
-  render(state: TankState, offset = STILL_HEAD, held = 0) {
+  render(state: TankState, offset = STILL_HEAD, held = 0, frozen = false) {
+    // Only a locally paused session is frozen. A reconnect can still receive
+    // snapshots. Resizing, a quality change and late assets clear lastVisual.
+    if (frozen && this.frozenFrame && this.lastVisual) return;
+    if (frozen !== this.frozenFrame) this.lastVisual = "";
+    this.frozenFrame = frozen;
     this.prepareField(state);
     const t = state.tank;
     const height = t.y ?? 0;
@@ -575,6 +616,7 @@ export class TankScene {
       this.camera,
       this.renderer.getDrawingBufferSize(this.lensSize).y,
     );
+    this.wideField?.art.cull?.(this.camera);
     this.post.render();
     this.cockpit?.render(this.renderer, this.camera);
   }
@@ -598,6 +640,7 @@ export class TankScene {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.warmPrograms?.dispose();
     this.post?.dispose();
     this.assets.cancel();
     this.environment.abort();

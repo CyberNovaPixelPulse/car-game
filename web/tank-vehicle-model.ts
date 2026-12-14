@@ -1,3 +1,5 @@
+import { disposeArt } from "./tank-art-materials";
+import { loadModel } from "./load-model";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { ProceduralVehicle, type Kind } from "./tank-vehicle-procedural";
@@ -49,8 +51,10 @@ function artUrl(kind: Kind) {
 function readArt(gltf: { scene: THREE.Group }): TankArt {
   const tank = gltf.scene.getObjectByName("tank");
   const extras = tank?.userData;
-  if (!tank || !Array.isArray(extras?.track_path))
+  if (!tank || !Array.isArray(extras?.track_path)) {
+    disposeArt(gltf.scene);
     throw new Error("tank glTF is missing its root extras");
+  }
   const path = new Float32Array(extras.track_path as number[]);
   const count = path.length / 2;
   const distance = new Float32Array(count + 1);
@@ -76,8 +80,7 @@ function readArt(gltf: { scene: THREE.Group }): TankArt {
 function loadArt(kind: Kind, manager?: THREE.LoadingManager) {
   let request = loading.get(kind);
   if (!request) {
-    request = loader
-      .loadAsync(artUrl(kind))
+    request = loadModel(loader, artUrl(kind))
       .then(readArt)
       .catch((error: unknown) => {
         console.warn(`坦克模型 ${kind} 載入失敗，改用簡易模型。`, error);
@@ -100,7 +103,14 @@ function loadArt(kind: Kind, manager?: THREE.LoadingManager) {
 /** Start every tank download under this renderer's barrier, so later waves never pop in. */
 export function preloadVehicles(manager?: THREE.LoadingManager) {
   if (softwareRendering()) return;
-  for (const kind of KINDS) void loadArt(kind, manager);
+  for (const kind of KINDS) {
+    // Retry at the next scene boundary, never once per model in a wave.
+    if (ready.get(kind) === null) {
+      ready.delete(kind);
+      loading.delete(kind);
+    }
+    void loadArt(kind, manager);
+  }
 }
 
 interface Track {
@@ -343,6 +353,7 @@ export class VehicleModel {
   }
 
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     if (this.fallback) return this.fallback.dispose();
     // Shared geometry and textures belong to the cache; only per-tank resources go.

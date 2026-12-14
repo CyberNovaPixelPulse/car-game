@@ -4,8 +4,8 @@ import type { CrewRole } from "./crew";
 import { validViewAspect } from "./tank-battle-view";
 import type { TankState } from "./tank-core";
 import { InteriorLook } from "./tank-interior-look";
-import { TankInteriorScene } from "./tank-interior-scene";
-import { TankScene } from "./tank-scene";
+import type { TankInteriorScene } from "./tank-interior-scene";
+import type { TankScene } from "./tank-scene";
 import type { SceneQuality } from "./tank-scene-quality";
 
 export interface RoleViewContext {
@@ -40,6 +40,20 @@ function artCanvas(label: string) {
 
 export class TankRoleViews {
   private current?: RoleViews;
+  private exteriorClass?: typeof TankScene;
+  private interiorClass?: typeof TankInteriorScene;
+
+  // Warming imports has no canvas or readiness side effects. A cancelled
+  // selection can finish downloading without ever mounting a stale scene.
+  async loadScenes(role: CrewRole) {
+    if (this.exteriorClass && (role !== "loader" || this.interiorClass)) return;
+    const [exterior, interior] = await Promise.all([
+      import("./tank-scene"),
+      role === "loader" ? import("./tank-interior-scene") : undefined,
+    ]);
+    this.exteriorClass = exterior.TankScene;
+    if (interior) this.interiorClass = interior.TankInteriorScene;
+  }
   private quality: SceneQuality = "medium";
 
   get preparing() {
@@ -68,9 +82,10 @@ export class TankRoleViews {
     const views = this.begin(context);
     try {
       // Let the pending status paint before starting expensive graphics work.
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve()),
-      );
+      await Promise.all([
+        this.loadScenes(context.role),
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+      ]);
       if (this.current !== views) return;
       if (context.role === "loader") this.createInterior(views);
       this.createExterior(views);
@@ -101,7 +116,7 @@ export class TankRoleViews {
     return true;
   }
 
-  restore(
+  async restore(
     context: RoleViewContext,
     station: HTMLElement,
     state: TankState,
@@ -109,6 +124,8 @@ export class TankRoleViews {
   ) {
     const views = this.begin(context);
     try {
+      await this.loadScenes(context.role);
+      if (this.current !== views) return;
       if (context.role === "loader") {
         this.createInterior(views);
         // Reconnect can return straight to the machine gun. For interior work,
@@ -118,6 +135,7 @@ export class TankRoleViews {
       } else this.createExterior(views);
       this.attach(views, station);
     } catch (error) {
+      if (this.current !== views) return;
       this.clear();
       onError(error);
     }
@@ -136,6 +154,7 @@ export class TankRoleViews {
     paused: boolean,
     preferences: CameraPreferences,
     held = 0,
+    frozen = false,
   ) {
     const views = this.current;
     if (views?.phase !== "mounted") return;
@@ -150,7 +169,7 @@ export class TankRoleViews {
     views.interior?.scene.setShake(shake);
     const loader = views.loader;
     if (!loader) {
-      views.exterior!.scene.render(state, offset, paused ? 0 : held);
+      views.exterior!.scene.render(state, offset, paused ? 0 : held, frozen);
       return;
     }
 
@@ -175,7 +194,7 @@ export class TankRoleViews {
         // Every time he comes up to the gun he racks the slide.
         views.exterior.scene.takeGun();
       }
-      views.exterior?.scene.render(state, offset);
+      views.exterior?.scene.render(state, offset, 0, frozen);
     } else {
       if (views.exterior?.canvas.isConnected) {
         views.exterior.canvas.remove();
@@ -214,7 +233,7 @@ export class TankRoleViews {
     const canvas = artCanvas("車內炮膛與彈藥架");
     views.interior = {
       canvas,
-      scene: new TankInteriorScene(canvas, this.quality),
+      scene: new this.interiorClass!(canvas, this.quality),
     };
   }
 
@@ -229,7 +248,7 @@ export class TankRoleViews {
     );
     views.exterior = {
       canvas,
-      scene: new TankScene(
+      scene: new this.exteriorClass!(
         canvas,
         role === "loader" ? "machine-gun" : role,
         this.quality,
