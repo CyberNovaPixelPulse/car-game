@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { ProceduralVehicle, type Kind } from "./tank-vehicle-procedural";
-import { weather, weatherSeed } from "./tank-weathering";
+import { burn, weather, weatherSeed } from "./tank-weathering";
 
 export { buildBrowning } from "./tank-vehicle-procedural";
 
@@ -122,6 +122,11 @@ export class VehicleModel {
   readonly turret = new THREE.Group();
   readonly elevation = new THREE.Group();
   readonly muzzle = new THREE.Group();
+  /**
+   * The Sherman's .50 on the turret roof ("roof_m2"), grouped so the scene
+   * can hide it while the loader works his own first-person gun.
+   */
+  readonly roofGun = new THREE.Group();
   private art?: TankArt;
   private fallback?: ProceduralVehicle;
   private paint?: THREE.MeshStandardMaterial;
@@ -144,6 +149,7 @@ export class VehicleModel {
   ) {
     this.root.add(this.turret);
     this.turret.add(this.elevation);
+    this.turret.add(this.roofGun);
     this.elevation.add(this.muzzle);
     if (softwareRendering()) this.adopt(null);
     else if (ready.has(kind)) this.adopt(ready.get(kind)!);
@@ -197,6 +203,8 @@ export class VehicleModel {
     const muzzleNode = tank.getObjectByName("muzzle");
     adoptPivot(turretNode, this.turret, elevationNode);
     adoptPivot(elevationNode, this.elevation, muzzleNode);
+    for (const child of [...this.turret.children])
+      if (/^roof_m2(_lod1)?$/.test(child.name)) this.roofGun.add(child);
     if (muzzleNode) this.muzzle.position.copy(muzzleNode.position);
     const links: THREE.Mesh[] = [];
     for (const child of [...tank.children]) {
@@ -319,10 +327,19 @@ export class VehicleModel {
     if (this.condition?.key === key) return;
     this.condition = { alive, warning, key };
     if (!this.paint) return;
-    this.paint.emissive.setHex(alive ? (warning ? 0x39200b : 0) : 0x080603);
-    // A burnt-out wreck keeps its baked detail, only darkened.
-    if (alive) this.paint.color.copy(this.paintColor);
-    else this.paint.color.copy(this.paintColor).multiplyScalar(0.32);
+    this.paint.emissive.setHex(alive && warning ? 0x39200b : 0);
+    this.paint.color.copy(this.paintColor);
+    // A wreck chars as it burns (setBurn); a live tank is unburnt.
+    if (alive) burn(this.paint, 0, 0);
+  }
+
+  /**
+   * A knocked-out tank's paint charring as it burns, 0–1, and its embers
+   * glowing, 0–1 (tank-wreck.ts charLevel and heatLevel).
+   */
+  setBurn(charred: number, heat: number) {
+    if (this.fallback) return;
+    if (this.paint) burn(this.paint, charred, heat);
   }
 
   dispose() {

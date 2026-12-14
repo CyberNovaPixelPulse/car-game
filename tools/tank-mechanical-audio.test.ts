@@ -243,3 +243,31 @@ test("an accepted gunner shot survives a long foreground frame without replay on
     "a newly visible station seeds its first snapshot",
   );
 });
+
+test("the gunner's accepted shot is voiced by the crew's recorded cannon when it is ready", () => {
+  const state = new TankCore(() => "gunner").view();
+  const audio = new TankMechanicalAudio();
+  const { context, starts } = recordingOutput();
+  let voiced = 0;
+  let ready = true;
+  audio.voiceCannon = () => {
+    if (ready) voiced++;
+    return ready;
+  };
+  const fire = () => {
+    state.time += 5;
+    state.weapon.chamber = "loaded";
+    state.weapon.chamberShell = "ap";
+    fireWeapon(state.weapon, { x: 0, z: 0, yaw: 0, pitch: 0 }, state.time);
+    audio.present(state, context, true, "gunner");
+  };
+  audio.present(state, context, true, "gunner");
+  fire();
+  assert.equal(voiced, 1, "the recording plays once for the shot");
+  assert.deepEqual(starts, [], "and the synthesized blast stays silent");
+  audio.present(state, context, true, "gunner");
+  assert.equal(voiced, 1, "the same snapshot does not replay it");
+  ready = false;
+  fire();
+  assert.ok(starts.length > 0, "without the recording the blast stands in");
+});

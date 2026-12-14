@@ -861,7 +861,8 @@ legend {
   flex-wrap: wrap;
   gap: 8px;
 }
-#station-motion-levels {
+#station-motion-levels,
+#station-volume-levels {
   box-sizing: border-box;
   inset: var(--hud-inset) var(--hud-inset) auto auto;
   width: min(300px, calc(100vw - 16px));
@@ -874,19 +875,22 @@ legend {
   border: 1px solid var(--hud-muted);
 }
 #station-motion-levels header,
+#station-volume-levels header,
 .motion-level {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
   gap: 4px 12px;
 }
-#station-motion-levels header {
+#station-motion-levels header,
+#station-volume-levels header {
   margin: 0 0 12px;
   padding: 0;
   background: none;
   border: 0;
 }
 #station-motion-levels header h2,
+#station-volume-levels header h2,
 .motion-level label {
   margin: 0;
 }

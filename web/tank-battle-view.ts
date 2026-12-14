@@ -1,7 +1,10 @@
 import { DRIVER_VIEW, driverView } from "./tank-driver-view";
 import {
+  COMMANDER_HATCH,
+  cannonPivot,
   cannonWorldPose,
   hullPoint,
+  loaderEye,
   type HullPose,
   type TurretAim,
 } from "./tank-world-pose";
@@ -61,58 +64,100 @@ export function driverOpeningOnScreen(aspect: number) {
   };
 }
 
-/** The gunner's camera rides on the gun like a sight: it sits over the barrel
- * and turns with the elevation about the trunnions (the model's `elevation`
- * pivot), so the barrel holds still in view instead of sliding up the screen.
- * Metres from the tank centre along the turret's heading. */
-export const GUNNER_CAMERA = {
-  // The Sherman's M34A1 mount: trunnions 0.78 m ahead of the ring centre at
-  // the 88 in (2.24 m) fire height (tools/blender/sherman.py TRUNNION).
-  trunnion: { forward: 0.78, height: 2.24 },
-  // From the trunnions, along the bore and square to it, at zero elevation:
-  // just over the front of the gun shield and 0.46 m above the bore, so the
-  // outer two thirds of the 75 mm tube lie in the lower part of the view.
-  offset: { forward: 0.35, up: 0.46 },
-} as const;
+export { COMMANDER_HATCH };
+
+/**
+ * The 75 mm's bore line as the host fires down it (web/tank-weapons.ts): from
+ * the cannon pivot along the gun's world pose, hull pitch included.
+ */
+export function gunLine(tank: HullPose, aim: TurretAim) {
+  const gun = cannonWorldPose(tank, aim);
+  const pivot = cannonPivot(tank);
+  const cos = Math.cos(gun.pitch);
+  return {
+    ...pivot,
+    dx: Math.sin(gun.yaw) * cos,
+    dy: Math.sin(gun.pitch),
+    dz: -Math.cos(gun.yaw) * cos,
+  };
+}
 
 /**
  * Where a crew member's eye is and where it looks. `aim.look` is the
- * gunner's head turned away from his sight: the eye stays on the gun, the
- * view swings, and its tilt eases from the gun's elevation to level as he
- * looks aside.
+ * gunner's head turned away from the gun: the view swings, and its tilt
+ * eases from the gun's elevation to level as he looks aside.
  */
 export function battleView(
   tank: HullPose,
-  aim: TurretAim & { look?: number },
+  aim: TurretAim & {
+    look?: number;
+    /** The turret's yaw on the hull: where the roof gun's pintle has gone. */
+    turretYaw?: number;
+  },
   view: BattleView,
 ) {
   if (view === "driver") return driverView(tank);
-  if (view === "gunner" && tank.pitch !== undefined) {
-    const gun = cannonWorldPose(tank, aim);
+  // The loader up on the roof behind the .50, where the host traces his
+  // rounds from (web/tank-machine-gun.ts), on whatever ground the tank stands.
+  if (view === "machine-gun") {
+    const yaw = tank.yaw + aim.yaw;
     return {
-      ...hullPoint(
-        tank,
-        Math.sin(aim.yaw) * 1.9,
-        2.85,
-        Math.cos(aim.yaw) * 1.9,
-      ),
-      yaw: gun.yaw,
-      pitch: gun.pitch,
+      ...loaderEye(tank, aim.turretYaw ?? 0, aim.yaw, aim.pitch),
+      yaw,
+      pitch: aim.pitch,
+      roll: HEAD_TILT.machineGun * hullRollAlong(tank, yaw, aim.pitch),
     };
   }
-  const yaw = tank.yaw + aim.yaw;
-  if (view === "machine-gun")
-    return { x: tank.x, y: 3.1, z: tank.z, yaw, pitch: aim.pitch };
-  const { trunnion, offset } = GUNNER_CAMERA;
-  const cos = Math.cos(aim.pitch),
-    sin = Math.sin(aim.pitch);
-  const forward = trunnion.forward + offset.forward * cos - offset.up * sin;
+  // The hatch, turned with the turret into the hull's frame.
+  const { right, back, height, zero } = COMMANDER_HATCH;
+  const sin = Math.sin(aim.yaw),
+    cos = Math.cos(aim.yaw);
+  const eye = hullPoint(
+    tank,
+    right * cos - back * sin,
+    height,
+    -right * sin - back * cos,
+  );
+  // Lay the view on the bore line `zero` metres out.
+  const line = gunLine(tank, aim);
+  const dx = line.x + line.dx * zero - eye.x,
+    dy = line.y + line.dy * zero - eye.y,
+    dz = line.z + line.dz * zero - eye.z;
   const look = aim.look ?? 0;
+  const yaw = Math.atan2(dx, -dz) + look;
+  const pitch =
+    Math.atan2(dy, Math.hypot(dx, dz)) * Math.max(0, Math.cos(look));
   return {
-    x: tank.x + Math.sin(yaw) * forward,
-    y: (tank.y ?? 0) + trunnion.height + offset.forward * sin + offset.up * cos,
-    z: tank.z - Math.cos(yaw) * forward,
-    yaw: yaw + look,
-    pitch: aim.pitch * Math.max(0, Math.cos(look)),
+    ...eye,
+    yaw,
+    pitch,
+    roll: HEAD_TILT.hatch * hullRollAlong(tank, yaw, pitch),
   };
+}
+
+/**
+ * How much of the hull's tilt a head out in the open keeps. Standing in a
+ * hatch or behind the cupola gun, a man rides the steel with his body but
+ * holds his head part of the way level; the driver, pressed to his vision
+ * block, takes all of it (web/tank-driver-view.ts).
+ */
+export const HEAD_TILT = { hatch: 0.7, machineGun: 0.6 } as const;
+
+/**
+ * The hull's tilt as seen looking along `yaw`/`pitch`: the roll a camera
+ * there needs for its up to lean with the hull's up, positive when its right
+ * side rises. Looking ahead it is the hull's roll; looking out to the side,
+ * its pitch.
+ */
+export function hullRollAlong(tank: HullPose, yaw: number, pitch: number) {
+  if (!tank.pitch && !tank.roll) return 0;
+  const up = hullPoint({ ...tank, x: 0, y: 0, z: 0 }, 0, 1, 0);
+  const sy = Math.sin(yaw),
+    cy = Math.cos(yaw),
+    sp = Math.sin(pitch),
+    cp = Math.cos(pitch);
+  // The camera's right and up before it rolls.
+  const across = up.x * cy + up.z * sy;
+  const above = -up.x * sy * sp + up.y * cp + up.z * cy * sp;
+  return Math.atan2(-across, above);
 }

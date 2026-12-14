@@ -45,7 +45,8 @@ TRUNNION_Y = AXIS_Y + SH.TRUNNION[0]
 RING_Z = SH.RING_Z + DROP  # turret ring plane, about 1.09
 ROOF_IN = SH.ROOF_T + DROP - 0.025
 
-LOOK = dict(base=(0.52, 0.5, 0.42, 1), camo=[], camo_edge=0.01, wear=0.6, dust=0.3, mud=0.35, zimmerit=False, streak=0.3)
+# Worn white enamel: grimy from the floor up, streaked under every fitting.
+LOOK = dict(base=(0.52, 0.5, 0.42, 1), camo=[], camo_edge=0.01, wear=0.72, dust=0.42, mud=0.48, zimmerit=False, streak=0.46)
 OLIVE = dict(LOOK, base=(0.058, 0.062, 0.034, 1), wear=0.8)
 
 
@@ -63,7 +64,56 @@ def materials():
         "mark_white": mk("int_mark_white", dict(LOOK, base=(0.6, 0.6, 0.55, 1)), "paint"),
         "mark_black": mk("int_mark_black", dict(LOOK, base=(0.015, 0.015, 0.012, 1)), "paint"),
         "mark_red": mk("int_mark_red", dict(LOOK, base=(0.35, 0.02, 0.015, 1)), "paint"),
+        "mark_yellow": mk("int_mark_yellow", dict(LOOK, base=(0.5, 0.36, 0.05, 1)), "paint"),
+        "tread": tread_material(),
     }
+
+
+def tread_material():
+    """Basket floor: steel diamond tread plate, the raised bars in herringbone,
+    rubbed bright on top by boots and black with oil and grit between."""
+    mat = bpy.data.materials.new("int_tread")
+    try:
+        mat.use_nodes = True
+    except AttributeError:
+        pass
+    N = C.Nodes(mat)
+    out = N.new("ShaderNodeOutputMaterial")
+    bsdf = N.new("ShaderNodeBsdfPrincipled")
+    N.nt.links.new(N.out(bsdf, "BSDF"), N.sock(out, "Surface"))
+    mat["bsdf"] = bsdf.name
+    coord = N.out(N.new("ShaderNodeTexCoord"), "Object")
+    xyz = N.new("ShaderNodeSeparateXYZ")
+    N.feed(xyz, "Vector", coord)
+    pitch = 0.032
+    u = N.math("DIVIDE", N.out(xyz, "X"), pitch)
+    v = N.math("DIVIDE", N.out(xyz, "Y"), pitch)
+    # Alternate cells turn their bar the other way.
+    parity = N.math("MODULO", N.math("ADD", N.math("FLOOR", u), N.math("FLOOR", v)), 2.0)
+    fu = N.math("SUBTRACT", N.math("FRACT", u), 0.5)
+    fv = N.math("SUBTRACT", N.math("FRACT", v), 0.5)
+    k = 0.7071
+    along_a = N.math("MULTIPLY", N.math("ADD", fu, fv), k)
+    across_a = N.math("MULTIPLY", N.math("SUBTRACT", fu, fv), k)
+    along = N.mixf(parity, along_a, across_a)
+    across = N.mixf(parity, across_a, along_a)
+    e = N.math("ADD", N.math("POWER", N.math("DIVIDE", along, 0.4), 2.0), N.math("POWER", N.math("DIVIDE", across, 0.11), 2.0))
+    bar = N.math("SUBTRACT", 1.0, N.ramp(e, 0.75, 1.0))
+    grime = N.noise(N.mapping(coord, (1, 1, 1)), 9.0, 4.0, 0.6)
+    oil = N.ramp(grime, 0.45, 0.75)
+    col = N.mix(bar, (0.035, 0.034, 0.03, 1), (0.2, 0.2, 0.19, 1))
+    col = N.mix(N.math("MULTIPLY", oil, 0.7), col, (0.018, 0.016, 0.013, 1))
+    N.feed(bsdf, "Base Color", col)
+    N.feed(bsdf, "Metallic", N.mixf(bar, 0.4, 0.85))
+    N.feed(bsdf, "Roughness", N.mixf(bar, 0.78, 0.42))
+    bump = N.new("ShaderNodeBump")
+    N.feed(bump, "Strength", 0.9)
+    N.feed(bump, "Distance", 0.0025)
+    N.feed(bump, "Height", N.math("ADD", bar, N.math("MULTIPLY", N.noise(N.mapping(coord, (1, 1, 1)), 260.0, 3.0, 0.5), 0.08)))
+    N.feed(bsdf, "Normal", N.out(bump, "Normal"))
+    target = N.new("ShaderNodeTexImage")
+    target.name = "bake_target"
+    return mat
 
 
 def at_axis(r, deg, z):
@@ -98,7 +148,7 @@ def shell(k, g):
         x, y, _ = at_axis(0.795, math.degrees(a), 0)
         k.box(g, (0.016, 0.022, 0.05), (x, y, RING_Z - 0.1), rot=(0, 0, a), mat="steel", bevel=0)
     # basket: floor plate, lower guard ring and posts up to the ring; the hull beyond is dark
-    k.cyl("walls", 0.86, 0.02, (0, AXIS_Y, -0.01), mat="steel", segs=72, bevel=0.004)
+    k.cyl("walls", 0.86, 0.02, (0, AXIS_Y, -0.01), mat="tread", segs=72, bevel=0.004)
     k.add("walls", flip(C.bm_lathe([(0.86, 0.0), (0.86, 0.42)], 72, (0, AXIS_Y, 0))), "enamel", 0.0)
     for i in range(14):
         a = 360 * i / 14 + 6
@@ -190,6 +240,51 @@ def wall_fittings(k, g):
         b = Vector(at_axis(0.79, 52 + j * 9, 0.0))
         k.box(g, (0.1, 0.3, 0.17), (b.x, b.y, RING_Z + 0.12), rot=(0, 0, math.radians(52 + j * 9)), mat="olive", bevel=0.008)
         k.bar(g, (b.x, b.y - 0.06, RING_Z + 0.215), (b.x, b.y + 0.06, RING_Z + 0.215), 0.018, 0.012, mat="steel")
+
+
+def stowage(k, g):
+    """What a crew hangs on the walls, and the cable runs that feed it."""
+    inward = lambda deg: (-math.cos(math.radians(deg)), -math.sin(math.radians(deg)), 0)
+    # A spare headset hung on its hook on the far wall, its cord trailing.
+    hd = 160
+    hook = Vector(at_axis(0.81, hd, RING_Z + 0.58))
+    k.strut(g, tuple(hook + Vector((0, 0, -0.01))), tuple(hook + Vector(inward(hd)) * 0.05), 0.005, mat="steel")
+    c = hook + Vector(inward(hd)) * 0.05
+    band = [c + Vector((0.07 * math.cos(a) * math.sin(math.radians(hd)), -0.07 * math.cos(a) * math.cos(math.radians(hd)), -0.07 * math.sin(a)))
+            for a in [PI * i / 6 for i in range(7)]]
+    for a, b in zip(band, band[1:]):
+        k.strut(g, tuple(a), tuple(b), 0.007, mat="rubber", segs=8)
+    for end in (band[0], band[-1]):
+        cup = end + Vector((0, 0, -0.04))
+        k.strut(g, tuple(end), tuple(cup), 0.005, mat="steel", segs=6)
+        k.cyl(g, 0.036, 0.03, tuple(cup + Vector((0, 0, -0.03))), rot=(PI / 2, 0, math.radians(hd)), mat="rubber", segs=20, bevel=0.008)
+    cord = [band[-1] + Vector((0, 0, -0.08)), Vector(at_axis(0.8, hd - 6, RING_Z + 0.2)), Vector(at_axis(0.82, hd - 10, RING_Z + 0.08))]
+    for a, b in zip(cord, cord[1:]):
+        k.strut(g, tuple(a), tuple(b), 0.004, mat="dark", segs=6)
+    # A water canteen in its canvas cover, strapped below the periscope.
+    w = Vector(at_axis(0.8, 70, RING_Z + 0.36))
+    k.cyl(g, 0.08, 0.2, tuple(w), rot=(0, 0, math.radians(70)), mat="canvas", segs=24, bevel=0.02, scale=(1, 0.45, 1))
+    k.cyl(g, 0.017, 0.03, tuple(w + Vector((0, 0, 0.115))), mat="steel", segs=12, bevel=0.003)
+    k.bar(g, tuple(w + Vector((0.07, -0.03, 0.02))), tuple(w + Vector((-0.07, 0.03, 0.02))), 0.006, 0.025, mat="canvas")
+    # Map case on the far wall.
+    m = Vector(at_axis(0.82, 128, RING_Z + 0.42))
+    k.box(g, (0.34, 0.03, 0.26), tuple(m), rot=(0, 0, math.radians(128 + 90)), mat="olive", bevel=0.006)
+    k.bar(g, tuple(m + Vector((0, 0, 0.1))), tuple(m + Vector((0, 0, 0.13))), 0.2, 0.012, mat="canvas")
+    # Cable runs round the ring, clipped every few hand-spans, and down to the
+    # extinguisher and the interphone.
+    run = [Vector(at_axis(0.835, deg, RING_Z + 0.07)) for deg in range(-60, 141, 20)]
+    for a, b in zip(run, run[1:]):
+        k.strut(g, tuple(a), tuple(b), 0.009, mat="dark", segs=8)
+        k.strut(g, tuple(a + Vector((0, 0, 0.022))), tuple(b + Vector((0, 0, 0.022))), 0.006, mat="olive", segs=6)
+    for deg in range(-60, 141, 20):
+        x, y, _ = at_axis(0.84, deg, 0)
+        k.box(g, (0.03, 0.012, 0.05), (x, y, RING_Z + 0.08), rot=(0, 0, math.radians(deg + 90)), mat="steel", bevel=0.002)
+    for deg, z0, z1 in ((-32, RING_Z + 0.07, RING_Z + 0.42), (-48, RING_Z + 0.07, RING_Z - 0.05)):
+        k.strut(g, at_axis(0.835, deg, z0), at_axis(0.82, deg, z1), 0.007, mat="dark", segs=8)
+    # Stencilled labels, as the depots painted them.
+    k.decal(g, "75 MM", 0.045, at_axis(RACK_R + 0.085, 12, RACK_BASE - 0.018), inward(12), "mark_yellow")
+    k.decal(g, "INTERPHONE", 0.016, at_axis(0.762, -32, RING_Z + 0.55), inward(-32), "mark_white")
+    k.decal(g, "FIRST AID", 0.022, at_axis(0.788, -8, RING_Z + 0.4), inward(-8), "mark_white")
 
 
 # ---------------------------------------------------------------- gun, mount and the gunner's controls
@@ -328,6 +423,7 @@ def build(k):
     shell(k, "static")
     roof_fittings(k, "static")
     wall_fittings(k, "static")
+    stowage(k, "static")
     mount(k, "static")
     rack(k, "static")
     # "dirt" spreads mud over every face; inside the turret only the floor gets it (by height)

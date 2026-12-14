@@ -10,7 +10,11 @@
     "engine-start": "engine-start.mp3",
     "engine-drive": "engine-drive.mp3",
     "engine-run": "engine-run.wav",
-    "mg-charge": "mg-charge.mp3"
+    "mg-charge": "mg-charge.mp3",
+    "explosion": "explosion-shell-1.mp3",
+    "explosion-1": "explosion-shell-2.mp3",
+    "explosion-2": "explosion-shell-3.mp3",
+    "wreck-blast": "explosion-wreck.mp3"
   },
   "m2Burst": {
     "file": "mg-burst.wav",

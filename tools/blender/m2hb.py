@@ -9,8 +9,9 @@ butterfly trigger between them, a leaf rear sight behind the hinged top
 cover and a post front sight on the trunnion block. Left-hand feed: an M2
 ammunition can rides in a tray hung from the pintle and a linked belt
 (four AP with black tips to one tracer with a red tip) climbs into the
-feedway; the retracting slide is on the right side plate, as on most roof
-mounts. Parkerized steel, olive drab cradle and can, oil and grime in the
+feedway; the retracting slide is fitted to the left side plate (the M2HB
+takes it on either side), where the loader in the hatch can see and reach
+it. Parkerized steel, olive drab cradle and can, oil and grime in the
 seams, bright steel where hands and belts rub.
 
 Coordinates: Blender metres, +Y toward the muzzle, +Z up, origin on the
@@ -22,7 +23,13 @@ Nodes the game uses: `barrel` (the heavy barrel, which recoils about an
 inch inside its support with every round), `muzzle` on it (flash, smoke and
 tracers start here), `eject` (spent cases drop from the bottom of the
 receiver here) and `charging_handle` (slides back along game +Z when the
-loader racks it).
+loader racks it), with `charging_knob` on it (where his hand grips). The
+belt is animated by the game: `belt_round_ap` and `belt_round_tracer` are
+single linked rounds at the origin (base of the case at the origin, nose
+along +Y, the link tab reaching one pitch along +X toward the next round down
+the belt) and `belt_p0` / `belt_p1` / `belt_p2` are the control points of
+the belt's curve from inside the can (p0) up into the feedway (p2), at the
+height of the case bases.
 
 python3 tools/blender/m2hb.py -- [--out public/art/weapons/m2hb.glb]
     [--preview out.png] [--tex 2048]
@@ -50,7 +57,8 @@ COVER = (0.245, 0.556)
 SUPPORT = (REC_FRONT, 0.81)
 MUZZLE_Y = 1.54
 FEED_Y = 0.462  # centre of the cartridges in the feedway
-SLIDE_REST = 0.372
+SLIDE_REST = 0.34
+PITCH = 0.0254  # M2 link pitch
 CAN = dict(x=-0.205, y=0.452, top=-0.118, w=0.155, l=0.279, h=0.19)
 
 
@@ -256,18 +264,21 @@ def barrel(k, g):
 
 
 def slide_rail(k, g):
-    x = side_x(1, 0.004)
-    k.box(g, (0.008, 0.34, 0.02), (x, 0.235, 0.03), mat="park", bevel=0.002)
-    k.bolts(g, [(x + 0.004, 0.08, 0.03), (x + 0.004, 0.39, 0.03)], "x", r=0.005, h=0.004, mat="park")
+    x = side_x(-1, 0.004)
+    k.box(g, (0.008, 0.31, 0.02), (x, 0.215, 0.03), mat="park", bevel=0.002)
+    k.bolts(g, [(x - 0.004, 0.075, 0.03), (x - 0.004, 0.355, 0.03)], "x", r=0.005, h=0.004, mat="park")
+
+
+KNOB = (side_x(-1, 0.012) - 0.058, SLIDE_REST - 0.022, 0.034)
 
 
 def charging_handle(k, g):
-    x = side_x(1, 0.012)
+    x = side_x(-1, 0.012)
     y = SLIDE_REST
     k.box(g, (0.012, 0.05, 0.024), (x, y, 0.03), mat="park", bevel=0.003)
-    k.bar(g, (x + 0.004, y - 0.008, 0.03), (x + 0.052, y - 0.02, 0.036), 0.012, 0.009, mat="park", bevel=0.002)
-    k.cyl(g, 0.0105, 0.052, (x + 0.058, y - 0.022, 0.034), mat="park", segs=18, bevel=0.003)
-    k.cyl(g, 0.012, 0.006, (x + 0.058, y - 0.022, 0.063), mat="park", segs=18, bevel=0.002)
+    k.bar(g, (x - 0.004, y - 0.008, 0.03), (KNOB[0] + 0.006, KNOB[1] + 0.002, 0.036), 0.012, 0.009, mat="park", bevel=0.002)
+    k.cyl(g, 0.0105, 0.052, KNOB, mat="park", segs=18, bevel=0.003)
+    k.cyl(g, 0.012, 0.006, (KNOB[0], KNOB[1], KNOB[2] + 0.029), mat="park", segs=18, bevel=0.002)
 
 
 def cradle(k, g):
@@ -314,25 +325,13 @@ def ammo_can(k, g):
         k.decal(g, "105 CTGS", 0.012, (x, face, top - 0.11), n, mat="stencil")
 
 
-def belt_path():
-    """Rounds along a curve from inside the can up into the feedway, (x, z) per round."""
-    p0 = Vector((CAN["x"] + 0.01, CAN["top"] - 0.05))
-    p1 = Vector((CAN["x"] + 0.005, 0.085))
-    p2 = Vector((side_x(-1, -0.004), 0.031))
-    pts = [(1 - t) ** 2 * p0 + 2 * (1 - t) * t * p1 + t * t * p2 for t in (i / 400 for i in range(401))]
-    lengths = [0.0]
-    for a, b in zip(pts, pts[1:]):
-        lengths.append(lengths[-1] + (b - a).length)
-    total = lengths[-1]
-    out = []
-    s = total - 0.006
-    while s > 0:
-        i = next(j for j, v in enumerate(lengths) if v >= s)
-        a, b = pts[max(0, i - 1)], pts[i]
-        tangent = (b - a).normalized()
-        out.append((pts[i], tangent))
-        s -= 0.0254
-    return out
+# The belt's curve in the (x, z) plane, from inside the can up into the feedway.
+BELT_PATH = (
+    (CAN["x"] + 0.01, CAN["top"] - 0.05),
+    (CAN["x"] + 0.005, 0.085),
+    (side_x(-1, -0.004), 0.031),
+)
+BELT_BASE_Y = FEED_Y - 0.069  # the case bases
 
 
 CASE = [(0, 0), (0.0102, 0), (0.0102, 0.0028), (0.0089, 0.0036), (0.0089, 0.0052), (0.0101, 0.0064), (0.0098, 0.076), (0.0073, 0.083), (0.0073, 0.099), (0.0, 0.099)]
@@ -340,25 +339,17 @@ JACKET = [(0, 0.0985), (0.0065, 0.0985), (0.0065, 0.108), (0.0058, 0.117), (0.00
 TIP = [(0, 0.1245), (0.0047, 0.1245), (0.0032, 0.131), (0.0014, 0.1365), (0.0, 0.138)]
 
 
-def belt(k, g):
-    rounds = belt_path()
-    base_y = FEED_Y - 0.069
-    for i, (p, t) in enumerate(rounds):
-        loc = (p.x, base_y, p.y)
-        k.lathe(g, CASE, 14, loc, AXIS, mat="brass", smooth=50)
-        k.lathe(g, JACKET, 14, loc, AXIS, mat="copper", smooth=50)
-        k.lathe(g, TIP, 14, loc, AXIS, mat="tip_red" if i % 5 == 2 else "tip_black", smooth=50)
-        k.disc(g, 0.0033, (p.x, base_y - 0.0004, p.y), (0, -1, 0), "brass", depth=0.0012)  # primer
-        # each link hugs its round at two bands; tabs join it to the next
-        for h in (0.028, 0.066):
-            k.ring(g, 0.0109, 0.0014, (p.x, base_y + h, p.y), AXIS, mat="link", segs=12, sides=4)
-        if i + 1 < len(rounds):
-            q = rounds[i + 1][0]
-            normal = Vector((-t.y, t.x))
-            for h in (0.028, 0.066):
-                a = Vector((p.x, p.y)) + normal * 0.004
-                b = Vector((q.x, q.y)) + normal * 0.004
-                k.bar(g, (a.x, base_y + h, a.y), (b.x, base_y + h, b.y), 0.006, 0.0018, mat="link", bevel=0.0)
+def belt_round(k, g, tip):
+    """One linked round at the origin: case base at the origin, nose along +Y;
+    its link hugs the case at two bands, and the tabs reach one pitch along +X
+    to the next round down the belt."""
+    k.lathe(g, CASE, 14, (0, 0, 0), AXIS, mat="brass", smooth=50)
+    k.lathe(g, JACKET, 14, (0, 0, 0), AXIS, mat="copper", smooth=50)
+    k.lathe(g, TIP, 14, (0, 0, 0), AXIS, mat=tip, smooth=50)
+    k.disc(g, 0.0033, (0, -0.0004, 0), (0, -1, 0), "brass", depth=0.0012)  # primer
+    for h in (0.028, 0.066):
+        k.ring(g, 0.0109, 0.0014, (0, h, 0), AXIS, mat="link", segs=12, sides=4)
+        k.bar(g, (0.0, h, 0.004), (PITCH, h, 0.004), 0.006, 0.0018, mat="link", bevel=0.0)
 
 
 def build(k):
@@ -369,20 +360,28 @@ def build(k):
     slide_rail(k, "gun")
     cradle(k, "gun")
     ammo_can(k, "gun")
-    belt(k, "gun")
     body = k.realise("gun", "m2hb_body", {"dirt": 0.0})
     C.parent_keep(body, root)
     charging_handle(k, "handle")
     hm = k.realise("handle", "charging_handle_mesh", {"dirt": 0.0})
-    handle = C.empty("charging_handle", (side_x(1, 0.012), SLIDE_REST, 0.03), root)
+    handle = C.empty("charging_handle", (side_x(-1, 0.012), SLIDE_REST, 0.03), root)
     C.parent_keep(hm, handle)
+    C.empty("charging_knob", KNOB, handle)
+    rounds = []
+    for name, tip in (("belt_round_ap", "tip_black"), ("belt_round_tracer", "tip_red")):
+        belt_round(k, name, tip)
+        ob = k.realise(name, name, {"dirt": 0.0})
+        C.parent_keep(ob, root)
+        rounds.append(ob)
+    for i, (x, z) in enumerate(BELT_PATH):
+        C.empty(f"belt_p{i}", (x, BELT_BASE_Y, z), root)
     barrel(k, "barrel")
     bm = k.realise("barrel", "barrel_mesh", {"dirt": 0.0})
     tube = C.empty("barrel", (0, SUPPORT[1] - 0.02, 0), root)
     C.parent_keep(bm, tube)
     C.empty("muzzle", (0, MUZZLE_Y, 0), tube)
     C.empty("eject", (0, 0.515, REC_BOT - 0.005), root)
-    return root, [body, hm, bm]
+    return root, [body, hm, bm, *rounds]
 
 
 def bake(meshes, tex, work, samples):
